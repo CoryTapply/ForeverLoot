@@ -14,6 +14,17 @@ local Util = FL.Util;
 
 local MAX_GROUPS = 8;
 
+--- A raid member's identity for the group-arranging layout: their GUID,
+--- which stays the same as raid indices change. Names alone aren't enough -
+--- the roster can report just one half of a "First Last" name, so two
+--- raiders sharing a first name would collide. Falls back to the name when
+--- no GUID is available.
+local function memberKey(unit, name)
+    local guid = UnitExists(unit) and UnitGUID and UnitGUID(unit);
+    if (guid and not Util.isSecret(guid) and guid ~= "") then return guid; end
+    return name;
+end
+
 --- Builds the raid-group grid data: which raiders currently sit in each of
 --- the 8 raid subgroups, or - outside a raid - just group 1 for a party.
 --- Solo/ungrouped still returns the player alone in group 1's first slot, so
@@ -38,7 +49,7 @@ function Roster.BuildGroups()
                 end
                 if (name and not Util.isSecret(name)) then
                     table.insert(groups[subgroup].members, {
-                        name = name, classFile = classFile, unit = unit,
+                        name = name, key = memberKey(unit, name), classFile = classFile, unit = unit,
                         raidIndex = i, isLeader = (rank == 2),
                     });
                 end
@@ -63,24 +74,26 @@ function Roster.BuildGroups()
     return { inRaid = inRaid, inParty = inParty, groups = groups };
 end
 
---- The grid as plain names for RaidArrange.lua: layout[g] = { names in
---- raid-index order }, plus the raid leader's name and a name -> raid index
---- map (raid indices change after every move, so callers re-read this
---- instead of caching it).
+--- The grid as plain member keys (see memberKey) for RaidArrange.lua:
+--- layout[g] = { keys in raid-index order }, plus the raid leader's key, a
+--- key -> raid index map (raid indices change after every move, so callers
+--- re-read this instead of caching it) and a key -> display name map.
 ---@param groupsResult table result of Roster.BuildGroups()
----@return table layout, string|nil leaderName, table indexByName
+---@return table layout, string|nil leaderKey, table indexByKey, table nameByKey
 function Roster.LayoutFromGroups(groupsResult)
-    local layout, indexByName, leaderName = {}, {}, nil;
+    local layout, indexByKey, nameByKey, leaderKey = {}, {}, {}, nil;
     for g = 1, MAX_GROUPS do
         layout[g] = {};
         local group = groupsResult.groups[g];
         for _, member in ipairs(group and group.members or {}) do
-            table.insert(layout[g], member.name);
-            if (member.raidIndex) then indexByName[member.name] = member.raidIndex; end
-            if (member.isLeader) then leaderName = member.name; end
+            local key = member.key or member.name;
+            table.insert(layout[g], key);
+            nameByKey[key] = member.name;
+            if (member.raidIndex) then indexByKey[key] = member.raidIndex; end
+            if (member.isLeader) then leaderKey = key; end
         end
     end
-    return layout, leaderName, indexByName;
+    return layout, leaderKey, indexByKey, nameByKey;
 end
 
 --- guildName, guildRankName, guildRankIndex for a raid-roster unit token

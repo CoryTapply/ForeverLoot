@@ -177,11 +177,17 @@ end
 --- selecting yourself switches it to the normal council look.
 --- `isMoved`: dragged to a new group/slot that Re-arrange Groups hasn't
 --- applied yet - blue border, kept on top of the council look.
-local function setMemberButtonState(button, isCouncil, isSelf, isMoved)
+--- `leaderWarn`: the raid leader was dropped below the top slot and put back
+--- in slot 1 - light orange, on top of everything else.
+local function setMemberButtonState(button, isCouncil, isSelf, isMoved, leaderWarn)
     button.star:SetDesaturated(not isCouncil);
     button.star:SetShown(isCouncil or isSelf);
     local fill = isCouncil and Colors.councilFill or (isMoved and Colors.memberMovedFill or Colors.memberBg);
     local border = isMoved and Colors.memberMovedBorder or (isCouncil and Colors.councilBorder or Colors.memberBorder);
+    if (leaderWarn) then
+        fill = isCouncil and fill or Colors.memberLeaderWarnFill;
+        border = Colors.memberLeaderWarnBorder;
+    end
     Theme.Helpers.SetFlatBackdrop(button, fill, border, 1);
 end
 
@@ -192,23 +198,31 @@ end
 -- RaidArrange.pending until Re-arrange Groups applies it or Reset drops it.
 --------------------------------------------------------------------------
 
-local function moveMember(page, name, toGroup, toSlot)
+local function moveMember(page, key, toGroup, toSlot)
     if (not RaidArrange.CanEdit() or not page.liveLayout) then return; end
     local layout = RaidArrange.CopyLayout(RaidArrange.GetPending() or page.liveLayout);
-    local from = RaidArrange.Locate(layout)[name];
+    local from = RaidArrange.Locate(layout)[key];
     if (not from) then return; end
 
     local occupant = toSlot and layout[toGroup][toSlot];
-    if (occupant == name) then return; end
+    if (occupant == key) then return; end
     if (occupant) then
-        layout[toGroup][toSlot] = name;
+        layout[toGroup][toSlot] = key;
         layout[from.g][from.i] = occupant;
     else
         if (toGroup ~= from.g and #layout[toGroup] >= MEMBER_SLOTS) then return; end
         table.remove(layout[from.g], from.i);
-        table.insert(layout[toGroup], name);
+        table.insert(layout[toGroup], key);
     end
-    RaidArrange.NormalizeLeader(layout, page.leaderName);
+    -- The leader always sits first in their group, so NormalizeLeader puts
+    -- them back in slot 1 - remember when that overrode where they were
+    -- dropped (or swapped to) so the grid can warn about it.
+    local leader = page.leaderName;
+    if (leader and (key == leader or occupant == leader)) then
+        local at = RaidArrange.Locate(layout)[leader];
+        page.leaderForcedTop = at ~= nil and at.i > 1;
+    end
+    RaidArrange.NormalizeLeader(layout, leader);
 
     if (RaidArrange.LayoutsEqual(layout, page.liveLayout)) then
         RaidArrange.SetPending(nil);
@@ -257,7 +271,7 @@ local function getDropHighlight(page)
 end
 
 local function startDrag(button, page)
-    if (not button.memberName or not RaidArrange.CanEdit()) then return; end
+    if (not button.memberKey or not RaidArrange.CanEdit()) then return; end
     button.dragging = true;
     GameTooltip:Hide();
 
@@ -297,7 +311,7 @@ local function stopDrag(button, page)
     local g, slot = findDropTarget(page);
     -- OnClick can still follow the mouse-up - swallow it this frame.
     C_Timer.After(0, function() button.dragging = nil; end);
-    if (g) then moveMember(page, button.memberName, g, slot); end
+    if (g) then moveMember(page, button.memberKey, g, slot); end
     page.RefreshGrid();
 end
 
@@ -375,6 +389,11 @@ local function buildMemberButton(box, slot, page)
         if (self.movedFrom) then
             local c = Colors.memberMovedBorder;
             GameTooltip:AddLine(("Moving from Group %d, slot %d"):format(self.movedFrom.g, self.movedFrom.i), c[1], c[2], c[3]);
+        end
+        if (self.leaderWarn) then
+            local c = Colors.memberLeaderWarnBorder;
+            GameTooltip:AddLine("The raid leader is always first in their group, so they were moved to the top slot.",
+                c[1], c[2], c[3], true);
         end
         if (RaidArrange.CanEdit()) then
             GameTooltip:AddLine("Drag to move to another group or slot", 0.6, 0.6, 0.6, true);
@@ -485,11 +504,12 @@ local function refreshGrid(page)
         end
         RaidArrange.SetPending(pending);
     end
+    if (not pending) then page.leaderForcedTop = nil; end
     local layout = pending or liveLayout;
     local livePos = RaidArrange.Locate(liveLayout);
-    local memberByName = {};
+    local memberByKey = {};
     for _, group in ipairs(groupsResult.groups) do
-        for _, member in ipairs(group.members) do memberByName[member.name] = member; end
+        for _, member in ipairs(group.members) do memberByKey[member.key or member.name] = member; end
     end
 
     -- All 8 group boxes (and their 5 placeholder member slots) stay visible
@@ -499,16 +519,18 @@ local function refreshGrid(page)
     for i, groupBox in ipairs(page.groupBoxes) do
         local names = layout[i] or {};
         for slot, button in ipairs(groupBox.members) do
-            local member = names[slot] and memberByName[names[slot]];
+            local member = names[slot] and memberByKey[names[slot]];
             button:Show();
             if (member) then
-                local was = livePos[member.name];
+                local was = livePos[names[slot]];
                 local moved = pending ~= nil and was ~= nil and (was.g ~= i or was.i ~= slot);
                 button.movedFrom = moved and was or nil;
+                button.leaderWarn = page.leaderForcedTop and names[slot] == leaderName or nil;
                 button.memberClass = member.classFile;
                 button:EnableMouse(true);
                 button:SetAlpha(1);
                 button.memberName = member.name;
+                button.memberKey = names[slot];
                 button.memberUnit = member.unit;
                 -- "Always include guild officers": own-guild officers are
                 -- kept on the roster (re-added here if missing, e.g. after
@@ -521,13 +543,15 @@ local function refreshGrid(page)
                 local selected = LootCouncil.IsOnSavedRoster(member.name);
                 if (selected) then selectedInGroup = selectedInGroup + 1; end
                 setMemberButtonState(button, selected,
-                    member.unit ~= nil and UnitIsUnit(member.unit, "player"), moved);
+                    member.unit ~= nil and UnitIsUnit(member.unit, "player"), moved, button.leaderWarn);
             else
                 button:EnableMouse(false);
                 button:SetAlpha(0.4);
                 button.memberName = nil;
+                button.memberKey = nil;
                 button.memberClass = nil;
                 button.movedFrom = nil;
+                button.leaderWarn = nil;
                 button.lockedOfficer = nil;
                 button.nameText:SetText("");
                 button.star:Hide();

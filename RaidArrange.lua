@@ -1,6 +1,6 @@
 --[[
 Raid group re-arranging: turns a wanted raid layout (8 groups x 5 ordered
-slots of player names) into SwapRaidSubgroup/SetRaidSubgroup calls and sends
+slots of player keys - GUIDs, see LootCouncilRoster) into SwapRaidSubgroup/SetRaidSubgroup calls and sends
 them at a pace the server accepts. Logic only - the drag-and-drop grid lives
 in UI/SettingsWindow/Pages/LootCouncil.lua.
 
@@ -413,12 +413,22 @@ function RaidArrange.Plan(current, target, leader, opts)
     return ops, sim, RaidArrange.LayoutsEqual(sim, target);
 end
 
+-- Layout entries are member keys (GUIDs, see LootCouncilRoster.memberKey);
+-- the last raid read keeps their display names for chat and the log.
+local nameByKey = {};
+
+--- A layout entry's display name.
+function RaidArrange.DisplayName(key)
+    return nameByKey[key] or key;
+end
+
 --- "swap A <> B" / "move A -> group 3" for chat and the debug log.
 function RaidArrange.DescribeOp(op)
+    local name = RaidArrange.DisplayName;
     if (op.op == "swap") then
-        return ("swap %s <> %s"):format(op.a, op.b);
+        return ("swap %s <> %s"):format(name(op.a), name(op.b));
     end
-    return ("move %s -> group %d%s"):format(op.a, op.g, op.park and " (order)" or "");
+    return ("move %s -> group %d%s"):format(name(op.a), op.g, op.park and " (order)" or "");
 end
 
 --------------------------------------------------------------------------
@@ -487,7 +497,8 @@ RaidArrange.TakeRound = takeRound;
 
 local function readRaid()
     local groupsResult = FL.LootCouncilRoster.BuildGroups();
-    local layout, leader, indexByName = FL.LootCouncilRoster.LayoutFromGroups(groupsResult);
+    local layout, leader, indexByName, names = FL.LootCouncilRoster.LayoutFromGroups(groupsResult);
+    nameByKey = names;
     return layout, RaidArrange.PinnedLeader(layout, leader), indexByName;
 end
 RaidArrange.ReadRaid = readRaid;

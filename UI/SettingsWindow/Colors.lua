@@ -29,6 +29,10 @@ FL.UI.Colors = {
     -- Re-arrange Groups hasn't applied yet.
     memberMovedFill   = { 0.063, 0.118, 0.165 }, -- #101e2a
     memberMovedBorder = { 0.310, 0.624, 0.878 }, -- #4f9fe0
+    -- The raid leader dropped below the top slot: WoW always lists them
+    -- first, so they were put back in slot 1 - light orange warning.
+    memberLeaderWarnFill   = { 0.180, 0.118, 0.059 }, -- #2e1e0f
+    memberLeaderWarnBorder = { 1.000, 0.706, 0.420 }, -- #ffb46b
 
     -- No exact hex given for the "dark-red close button" in the spec.
     closeButton      = { 0.478, 0.180, 0.180 },
