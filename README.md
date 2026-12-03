@@ -25,7 +25,9 @@ Loot council, roll tracking, soft-reserves and synced guild loot history. It spe
 | `/fl arrange` | List the moves Re-arrange Groups would make, without moving anyone |
 | `/fl minimap` | Show or hide the minimap button |
 | `/fl resetpositions` | Reset every window to its default position |
-| `/flc` | Loot council window (`/flc help` lists the council commands) |
+| `/flc` (`/fl open`) | Loot council window (`/flc help` lists the council commands) |
+| `/flc start` (`/fl start`) | Start Session window |
+| `/flc add [item link] ...` (`/fl add`) | Add items to the loot council session |
 | `/fl debug` | Debug log window |
 
 ## Sync

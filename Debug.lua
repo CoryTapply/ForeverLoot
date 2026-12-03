@@ -19,18 +19,18 @@ FL.ResetAllWindowPositions = resetAllWindowPositions;
 -- two lists can't drift out of sync with each other.
 local function printLootCouncilHelp()
     print("|cff8865ffForeverLoot|r loot council commands:");
-    print("  /flc start - open the start session window");
-    print("  /flc history (or /flc h) - open the loot history window");
-    print("  /flc add [item link] [item link] ... - add item(s) to the loot council session");
-    print("  /flc - open the loot council award window if you are on the council");
+    print("  /flc start (or /fl start) - open the start session window");
+    print("  /flc history (or /flc h, /fl history, /fl h) - open the loot history window");
+    print("  /flc add [item link] [item link] ... (or /fl add) - add item(s) to the loot council session");
+    print("  /flc (or /fl open) - open the loot council award window if you are on the council");
 end
 
 -- Loot Council entry point. With no arguments: council members (and a
 -- session initiator who isn't on the council - see
 -- LootCouncil.CanAccessReviewWindow) get the Review and Award window;
--- everyone else gets the leader's Start Session window.
-SLASH_FOREVERLOOTLC1 = "/flc";
-SlashCmdList["FOREVERLOOTLC"] = function(msg)
+-- everyone else gets the leader's Start Session window. "/fl start",
+-- "/fl add" and "/fl open" (= bare "/flc") call this too.
+local function handleLootCouncilSlash(msg)
     local firstWord, rest = string.match(strtrim(msg or ""), "^(%S*)%s*(.-)$");
 
     if (firstWord and string.lower(firstWord) == "help") then
@@ -76,7 +76,10 @@ SlashCmdList["FOREVERLOOTLC"] = function(msg)
     if (FL.UI.StartSessionWindow and FL.UI.StartSessionWindow.Toggle) then
         FL.UI.StartSessionWindow.Toggle();
     end
-end;
+end
+
+SLASH_FOREVERLOOTLC1 = "/flc";
+SlashCmdList["FOREVERLOOTLC"] = handleLootCouncilSlash;
 
 SLASH_FOREVERLOOT1 = "/fl";
 SlashCmdList["FOREVERLOOT"] = function(rawMsg)
@@ -113,6 +116,14 @@ SlashCmdList["FOREVERLOOT"] = function(rawMsg)
         if (FL.UI.LootHistoryWindow and FL.UI.LootHistoryWindow.Toggle) then
             FL.UI.LootHistoryWindow.Toggle();
         end
+    -- Loot council shortcuts, same as their /flc versions. "add" passes the
+    -- original text through so the item links keep their case.
+    elseif (msg == "start") then
+        handleLootCouncilSlash("start");
+    elseif (string.match(msg, "^add%s") or msg == "add") then
+        handleLootCouncilSlash(original);
+    elseif (msg == "open") then
+        handleLootCouncilSlash("");
     elseif (msg == "config" or msg == "c" or msg == "settings") then
         if (FL.UI.SettingsWindow and FL.UI.SettingsWindow.Show) then
             FL.UI.SettingsWindow.Show();

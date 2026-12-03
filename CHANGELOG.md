@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.8
+
+### Commands
+
+- `/fl start`, `/fl add [item link] ...` and `/fl open` now work the same as `/flc start`, `/flc add` and `/flc`.
+
 ## 1.0.7
 
 ### Raid groups
