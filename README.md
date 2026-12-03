@@ -9,6 +9,7 @@ Loot council, roll tracking, soft-reserves and synced guild loot history. It spe
 - **Roll tracker.** Tracks roll-offs and announces soft-reserves for the item. When an item you soft-reserved comes up, it gets a gold border and its own alert sound.
 - **Soft-reserves.** Imports softres.it's "Gargul Export" string and broadcasts it to the raid in a format Gargul can read.
 - **Trade queue.** Lists items you still need to trade and highlights them in your bags (EllesmereUI Bags and Baganator are supported).
+- **Raid groups.** Drag raiders to any group and slot on the Loot Council settings page, then click Re-arrange Groups to move everyone into place (needs raid leader or assistant).
 - **Automatic rolls.** Optional Need/Greed/Pass rules for Group Loot in raids and dungeons.
 
 ## Commands
@@ -21,6 +22,7 @@ Loot council, roll tracking, soft-reserves and synced guild loot history. It spe
 | `/fl softres` | SoftRes import window |
 | `/fl tradequeue` | Trade queue window |
 | `/fl autoroll` | Automatic Rolls popup for your current raid or dungeon |
+| `/fl arrange` | List the moves Re-arrange Groups would make, without moving anyone |
 | `/fl minimap` | Show or hide the minimap button |
 | `/fl resetpositions` | Reset every window to its default position |
 | `/flc` | Loot council window (`/flc help` lists the council commands) |

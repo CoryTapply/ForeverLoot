@@ -23,6 +23,7 @@ FL.Trade = FL.Trade or {};
 FL.BagHighlight = FL.BagHighlight or {};
 FL.LootCouncil = FL.LootCouncil or {};
 FL.LootCouncilRoster = FL.LootCouncilRoster or {};
+FL.RaidArrange = FL.RaidArrange or {};
 FL.SessionItems = FL.SessionItems or {};
 FL.Awards = FL.Awards or {};
 FL.Pixel = FL.Pixel or {};

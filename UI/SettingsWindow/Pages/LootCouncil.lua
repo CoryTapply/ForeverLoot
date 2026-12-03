@@ -17,6 +17,7 @@ local Skin = FL.UI.Skin;
 local Util = FL.Util;
 local LootCouncil = FL.LootCouncil;
 local LootCouncilRoster = FL.LootCouncilRoster;
+local RaidArrange = FL.RaidArrange;
 
 local GROUP_COLUMNS, GROUP_ROWS = 4, 2;
 local MEMBER_SLOTS = 5;
@@ -93,7 +94,77 @@ local function buildOptionsStrip(page, anchorAboveTop)
         prevRow = row;
     end
 
+    -- Re-arrange Groups (rightmost) + Reset: apply or throw away the
+    -- dragged group layout. State is set by updateArrangeButtons below.
+    local arrangeButton = Widgets.CreateFlatButton(strip, "Re-arrange Groups");
+    arrangeButton:SetSize(160, FL.UI.Sizes.controls.button);
+    arrangeButton:SetPoint("RIGHT", strip, "RIGHT", -10, 0);
+    arrangeButton:SetMotionScriptsWhileDisabled(true);
+    arrangeButton:SetScript("OnClick", function()
+        if (RaidArrange.IsRunning()) then
+            RaidArrange.Cancel();
+            return;
+        end
+        local pending = RaidArrange.GetPending();
+        if (not pending) then return; end
+        local ok, err = RaidArrange.Apply(pending,
+            function() page.UpdateArrangeButtons(); end,
+            function() page.RefreshGrid(); end);
+        if (not ok and err) then Util.Print(err); end
+        page.RefreshGrid();
+    end);
+    arrangeButton:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+        local reason = RaidArrange.CannotApplyReason();
+        if (RaidArrange.IsRunning()) then
+            GameTooltip:AddLine("Moving players to match the layout shown. Click to stop.", 1, 1, 1, true);
+        elseif (reason and IsInRaid()) then
+            GameTooltip:AddLine(reason, 1, 1, 1, true);
+        elseif (not RaidArrange.GetPending()) then
+            GameTooltip:AddLine("Drag raiders to other groups or slots, then click here to move them. Moving players needs raid leader or assistant.", 1, 1, 1, true);
+        else
+            GameTooltip:AddLine("Move players so the raid matches the layout shown, group and slot.", 1, 1, 1, true);
+        end
+        GameTooltip:Show();
+    end);
+    arrangeButton:HookScript("OnLeave", function() GameTooltip:Hide(); end);
+    page.arrangeButton = arrangeButton;
+
+    local resetButton = Widgets.CreateFlatButton(strip, "Reset");
+    resetButton:SetSize(70, FL.UI.Sizes.controls.button);
+    resetButton:SetPoint("RIGHT", arrangeButton, "LEFT", -10, 0);
+    resetButton:SetScript("OnClick", function()
+        RaidArrange.SetPending(nil);
+        page.RefreshGrid();
+    end);
+    resetButton:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+        GameTooltip:AddLine("Throw away your group changes and show the raid as it is now.", 1, 1, 1, true);
+        GameTooltip:Show();
+    end);
+    resetButton:HookScript("OnLeave", function() GameTooltip:Hide(); end);
+    page.resetButton = resetButton;
+
     return strip;
+end
+
+local function updateArrangeButtons(page)
+    local running = RaidArrange.IsRunning();
+    local pending = RaidArrange.GetPending() ~= nil;
+    local arrange = page.arrangeButton;
+
+    if (running) then
+        local done, total = RaidArrange.Progress();
+        arrange.text:SetText(("Arranging\226\128\166 %d/%d"):format(done or 0, total or 0));
+        arrange:Enable();
+        Skin.SetButtonVariant(arrange, "primary");
+    else
+        arrange.text:SetText("Re-arrange Groups");
+        if (pending and not RaidArrange.CannotApplyReason()) then arrange:Enable(); else arrange:Disable(); end
+        Skin.SetButtonVariant(arrange, pending and "primary" or "default");
+    end
+
+    if (pending and not running) then page.resetButton:Enable(); else page.resetButton:Disable(); end
 end
 
 --------------------------------------------------------------------------
@@ -104,14 +175,130 @@ end
 --- `isSelf` keeps a desaturated star on your own (otherwise plain) chip
 --- while you're not on the council, so you can always find yourself;
 --- selecting yourself switches it to the normal council look.
-local function setMemberButtonState(button, isCouncil, isSelf)
+--- `isMoved`: dragged to a new group/slot that Re-arrange Groups hasn't
+--- applied yet - blue border, kept on top of the council look.
+local function setMemberButtonState(button, isCouncil, isSelf, isMoved)
     button.star:SetDesaturated(not isCouncil);
     button.star:SetShown(isCouncil or isSelf);
-    if (isCouncil) then
-        Theme.Helpers.SetFlatBackdrop(button, Colors.councilFill, Colors.councilBorder, 1);
+    local fill = isCouncil and Colors.councilFill or (isMoved and Colors.memberMovedFill or Colors.memberBg);
+    local border = isMoved and Colors.memberMovedBorder or (isCouncil and Colors.councilBorder or Colors.memberBorder);
+    Theme.Helpers.SetFlatBackdrop(button, fill, border, 1);
+end
+
+--------------------------------------------------------------------------
+-- Group re-arranging: drag a raider onto another raider to swap them, or
+-- onto an empty slot / a group's free space to move them to the end of that
+-- group (WoW's group order has no gaps). The edited layout lives in
+-- RaidArrange.pending until Re-arrange Groups applies it or Reset drops it.
+--------------------------------------------------------------------------
+
+local function moveMember(page, name, toGroup, toSlot)
+    if (not RaidArrange.CanEdit() or not page.liveLayout) then return; end
+    local layout = RaidArrange.CopyLayout(RaidArrange.GetPending() or page.liveLayout);
+    local from = RaidArrange.Locate(layout)[name];
+    if (not from) then return; end
+
+    local occupant = toSlot and layout[toGroup][toSlot];
+    if (occupant == name) then return; end
+    if (occupant) then
+        layout[toGroup][toSlot] = name;
+        layout[from.g][from.i] = occupant;
     else
-        Theme.Helpers.SetFlatBackdrop(button, Colors.memberBg, Colors.memberBorder, 1);
+        if (toGroup ~= from.g and #layout[toGroup] >= MEMBER_SLOTS) then return; end
+        table.remove(layout[from.g], from.i);
+        table.insert(layout[toGroup], name);
     end
+    RaidArrange.NormalizeLeader(layout, page.leaderName);
+
+    if (RaidArrange.LayoutsEqual(layout, page.liveLayout)) then
+        RaidArrange.SetPending(nil);
+    else
+        RaidArrange.SetPending(layout);
+    end
+end
+
+--- The slot (group, slot) under the cursor, or a group box's free space
+--- (group, nil). IsMouseOver is a bounds check only, so empty
+--- (mouse-disabled) slots still count. (This client has no global
+--- MouseIsOver - always use the region method.)
+local function findDropTarget(page)
+    for g, groupBox in ipairs(page.groupBoxes) do
+        for slot, button in ipairs(groupBox.members) do
+            if (button:IsVisible() and button:IsMouseOver()) then return g, slot, button; end
+        end
+        if (groupBox.box:IsMouseOver()) then return g, nil, groupBox.box; end
+    end
+end
+
+local dragGhost, dropHighlight;
+
+local function getDragGhost()
+    if (dragGhost) then return dragGhost; end
+    dragGhost = CreateFrame("Frame", nil, UIParent, "BackdropTemplate");
+    dragGhost:SetFrameStrata("TOOLTIP");
+    Theme.Helpers.SetFlatBackdrop(dragGhost, Colors.memberMovedFill, Colors.memberMovedBorder, 1);
+    dragGhost.nameText = dragGhost:CreateFontString(nil, "OVERLAY");
+    SetFont(dragGhost.nameText, "small");
+    dragGhost.nameText:SetPoint("LEFT", dragGhost, "LEFT", 6, 0);
+    dragGhost.nameText:SetJustifyH("LEFT");
+    dragGhost.nameText:SetWordWrap(false);
+    dragGhost:Hide();
+    return dragGhost;
+end
+
+local function getDropHighlight(page)
+    if (dropHighlight) then return dropHighlight; end
+    dropHighlight = CreateFrame("Frame", nil, page.gridContainer, "BackdropTemplate");
+    dropHighlight:SetFrameLevel(page.gridContainer:GetFrameLevel() + 20);
+    Theme.Helpers.SetFlatBackdrop(dropHighlight, Colors.transparent, Colors.gold, 1);
+    dropHighlight:EnableMouse(false);
+    dropHighlight:Hide();
+    return dropHighlight;
+end
+
+local function startDrag(button, page)
+    if (not button.memberName or not RaidArrange.CanEdit()) then return; end
+    button.dragging = true;
+    GameTooltip:Hide();
+
+    local ghost = getDragGhost();
+    ghost:SetScale(button:GetEffectiveScale() / UIParent:GetEffectiveScale());
+    ghost:SetSize(button:GetWidth(), button:GetHeight());
+    applyClassColor(ghost.nameText, button.memberClass);
+    truncateToWidth(ghost.nameText, button.memberName, button:GetWidth() - 12);
+    button:SetAlpha(0.35);
+
+    local highlight = getDropHighlight(page);
+    ghost:SetScript("OnUpdate", function(self)
+        local x, y = GetCursorPosition();
+        local s = self:GetEffectiveScale();
+        self:ClearAllPoints();
+        self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s);
+
+        local _, _, region = findDropTarget(page);
+        if (region and region ~= button) then
+            highlight:ClearAllPoints();
+            highlight:SetAllPoints(region);
+            highlight:Show();
+        else
+            highlight:Hide();
+        end
+    end);
+    ghost:Show();
+end
+
+local function stopDrag(button, page)
+    if (not button.dragging) then return; end
+    local ghost = getDragGhost();
+    ghost:SetScript("OnUpdate", nil);
+    ghost:Hide();
+    getDropHighlight(page):Hide();
+
+    local g, slot = findDropTarget(page);
+    -- OnClick can still follow the mouse-up - swallow it this frame.
+    C_Timer.After(0, function() button.dragging = nil; end);
+    if (g) then moveMember(page, button.memberName, g, slot); end
+    page.RefreshGrid();
 end
 
 local function buildMemberButton(box, slot, page)
@@ -139,8 +326,12 @@ local function buildMemberButton(box, slot, page)
     button.star = star;
     button:Hide();
 
+    button:RegisterForDrag("LeftButton");
+    button:SetScript("OnDragStart", function(self) startDrag(self, page); end);
+    button:SetScript("OnDragStop", function(self) stopDrag(self, page); end);
+
     button:SetScript("OnClick", function(self)
-        if (not self.memberName or self.lockedOfficer) then return; end
+        if (self.dragging or not self.memberName or self.lockedOfficer) then return; end
         if (LootCouncil.IsOnSavedRoster(self.memberName)) then
             LootCouncil.RosterRemove(self.memberName);
         else
@@ -180,6 +371,13 @@ local function buildMemberButton(box, slot, page)
             else
                 GameTooltip:AddLine("Not on the running session's council", 0.6, 0.6, 0.6);
             end
+        end
+        if (self.movedFrom) then
+            local c = Colors.memberMovedBorder;
+            GameTooltip:AddLine(("Moving from Group %d, slot %d"):format(self.movedFrom.g, self.movedFrom.i), c[1], c[2], c[3]);
+        end
+        if (RaidArrange.CanEdit()) then
+            GameTooltip:AddLine("Drag to move to another group or slot", 0.6, 0.6, 0.6, true);
         end
         GameTooltip:Show();
     end);
@@ -271,16 +469,43 @@ local function refreshGrid(page)
     page.lootCouncilGroupsResult = groupsResult;
     local includeOfficers = FL.Settings.GetIncludeGuildOfficers();
 
+    -- Live layout vs the dragged (pending) one: the grid shows the pending
+    -- layout while there is one, fitted to who's in the raid now (leavers
+    -- dropped, joiners added), and drops it once the raid matches.
+    local liveLayout, leaderName = LootCouncilRoster.LayoutFromGroups(groupsResult);
+    leaderName = RaidArrange.PinnedLeader(liveLayout, leaderName);
+    page.liveLayout, page.leaderName = liveLayout, leaderName;
+    local pending = RaidArrange.GetPending();
+    if (pending) then
+        if (not groupsResult.inRaid) then
+            pending = nil;
+        else
+            pending = RaidArrange.Reconcile(pending, liveLayout, leaderName);
+            if (RaidArrange.LayoutsEqual(pending, liveLayout)) then pending = nil; end
+        end
+        RaidArrange.SetPending(pending);
+    end
+    local layout = pending or liveLayout;
+    local livePos = RaidArrange.Locate(liveLayout);
+    local memberByName = {};
+    for _, group in ipairs(groupsResult.groups) do
+        for _, member in ipairs(group.members) do memberByName[member.name] = member; end
+    end
+
     -- All 8 group boxes (and their 5 placeholder member slots) stay visible
     -- at all times, even solo/ungrouped - BuildGroups() always seeds group 1
     -- slot 1 with the player in that case, so there's always something real
     -- to show rather than an empty-grid or "join a raid" fallback.
     for i, groupBox in ipairs(page.groupBoxes) do
-        local members = (groupsResult.groups[i] or {}).members or {};
+        local names = layout[i] or {};
         for slot, button in ipairs(groupBox.members) do
-            local member = members[slot];
+            local member = names[slot] and memberByName[names[slot]];
             button:Show();
             if (member) then
+                local was = livePos[member.name];
+                local moved = pending ~= nil and was ~= nil and (was.g ~= i or was.i ~= slot);
+                button.movedFrom = moved and was or nil;
+                button.memberClass = member.classFile;
                 button:EnableMouse(true);
                 button:SetAlpha(1);
                 button.memberName = member.name;
@@ -296,11 +521,13 @@ local function refreshGrid(page)
                 local selected = LootCouncil.IsOnSavedRoster(member.name);
                 if (selected) then selectedInGroup = selectedInGroup + 1; end
                 setMemberButtonState(button, selected,
-                    member.unit ~= nil and UnitIsUnit(member.unit, "player"));
+                    member.unit ~= nil and UnitIsUnit(member.unit, "player"), moved);
             else
                 button:EnableMouse(false);
                 button:SetAlpha(0.4);
                 button.memberName = nil;
+                button.memberClass = nil;
+                button.movedFrom = nil;
                 button.lockedOfficer = nil;
                 button.nameText:SetText("");
                 button.star:Hide();
@@ -310,6 +537,7 @@ local function refreshGrid(page)
     end
 
     updateFooterCount(page, selectedInGroup);
+    updateArrangeButtons(page);
     FL.UI.SettingsWindow.RefreshScrollBar();
     refreshing = false;
 end
@@ -426,7 +654,7 @@ end
 --------------------------------------------------------------------------
 
 FL.UI.SettingsWindow.RegisterPage("lootcouncil", "Loot Council", function(page)
-    local header = page:Header("Loot Council", "Click a raider to select them for the council. Selected raiders in your group join each session you start.");
+    local header = page:Header("Loot Council", "Click a raider to select them for the council. Drag raiders to rearrange raid groups.");
     local headerBottom = page.contentTop;
 
     local strip = buildOptionsStrip(page, headerBottom);
@@ -441,6 +669,7 @@ FL.UI.SettingsWindow.RegisterPage("lootcouncil", "Loot Council", function(page)
     page.groupBoxes = buildGrid(page, gridContainer);
     page.gridContainer = gridContainer;
     page.RefreshGrid = function() refreshGrid(page); end;
+    page.UpdateArrangeButtons = function() updateArrangeButtons(page); end;
 
     -- Saved roster edits elsewhere, a session starting, or a
     -- council update all change what this page shows.
@@ -462,10 +691,15 @@ FL.UI.SettingsWindow.RegisterPage("lootcouncil", "Loot Council", function(page)
     page.frame:SetScript("OnShow", function()
         activePage = page;
         eventFrame:RegisterEvent("GROUP_ROSTER_UPDATE");
+        -- Combat and leader/assist changes flip whether Re-arrange Groups
+        -- and dragging are allowed.
+        eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED");
+        eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED");
+        eventFrame:RegisterEvent("PARTY_LEADER_CHANGED");
         page.RefreshGrid();
     end);
     page.frame:SetScript("OnHide", function()
         if (activePage == page) then activePage = nil; end
-        eventFrame:UnregisterEvent("GROUP_ROSTER_UPDATE");
+        eventFrame:UnregisterAllEvents();
     end);
 end, 40, { footer = buildFooter });

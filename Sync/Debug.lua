@@ -155,6 +155,7 @@ Debug.CATEGORIES = {
     { name = "GATE",    desc = "when sync may run",     color = "e6c229" },
     { name = "PEERS",   desc = "finding peers",         color = "4fc3f7" },
     { name = "COUNCIL", desc = "loot council",          color = "c58cff" },
+    { name = "GROUPS",  desc = "raid group moves",      color = "b39dff" },
     { name = "SESS",    desc = "history sync sessions", color = "4fd9a8" },
     { name = "LIVE",    desc = "guild award updates",   color = "ff9f43" },
     { name = "PERM",    desc = "officer checks",        color = "e07a9a" },

@@ -29,6 +29,7 @@ FL HH:MM:SS.mmm [CAT] <area>: <what happened> · <details>
 | GATE | When history sync, guild award updates (live award/pin/delete broadcasts) and council sync are allowed to run, and what's being held |
 | PEERS | Finding peers: the "what do you have?" check (HELLO) and its replies, with reply times |
 | COUNCIL | Loot council sessions (start, answers, votes, awards, end) and their catch-up sync. Replaces `SNAP` and the old `/fl commdebug` council lines. |
+| GROUPS | Re-arrange Groups runs: the plan, each move sent, rounds the server didn't fully apply (throttled), re-plans, and why a run stopped. `/fl arrange` prints the plan without moving anyone. |
 | SESS | Guild history sync sessions with one peer |
 | LIVE | Live award, pin and delete broadcasts to the guild |
 | PERM | Officer permission checks |

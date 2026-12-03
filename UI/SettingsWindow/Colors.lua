@@ -25,6 +25,10 @@ FL.UI.Colors = {
     memberBorder   = { 0.180, 0.165, 0.145 }, -- #2e2a25
     councilFill    = { 0.169, 0.141, 0.059 }, -- #2b240f
     councilBorder  = { 0.788, 0.635, 0.102 }, -- #c9a21a
+    -- Loot Council grid: a raider dragged to a new group/slot that
+    -- Re-arrange Groups hasn't applied yet.
+    memberMovedFill   = { 0.063, 0.118, 0.165 }, -- #101e2a
+    memberMovedBorder = { 0.310, 0.624, 0.878 }, -- #4f9fe0
 
     -- No exact hex given for the "dark-red close button" in the spec.
     closeButton      = { 0.478, 0.180, 0.180 },

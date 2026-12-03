@@ -120,6 +120,8 @@ SlashCmdList["FOREVERLOOT"] = function(rawMsg)
     elseif (msg == "resetpositions" or msg == "resetpos") then
         resetAllWindowPositions();
         print("|cff8865ffForeverLoot|r window positions reset to default.");
+    elseif (msg == "arrange") then
+        FL.RaidArrange.DescribePlan();
     elseif (msg == "autoroll") then
         FL.AutoRoll.HandleSlashAutoroll();
     elseif (msg == "minimap") then
@@ -143,6 +145,7 @@ SlashCmdList["FOREVERLOOT"] = function(rawMsg)
         print("  /fl history (or /fl h) - open the loot history window");
         print("  /fl config (or /fl c, /fl settings) - open ForeverLoot's settings window");
         print("  /fl minimap - show/hide the minimap button");
+        print("  /fl arrange - list the moves Re-arrange Groups would make (nothing is moved)");
         print("  /fl resetpositions (or /fl resetpos) - reset all window positions to their defaults");
         print("  /fl debug - open the Debug Log window (/fl debug help lists the debug commands)");
         print("  /fl help - show this list");

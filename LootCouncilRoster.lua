@@ -30,14 +30,17 @@ function Roster.BuildGroups()
 
     if (inRaid) then
         for i = 1, GetNumGroupMembers() do
-            local name, _, subgroup, _, _, classFile = GetRaidRosterInfo(i);
+            local name, rank, subgroup, _, _, classFile = GetRaidRosterInfo(i);
             local unit = "raid" .. i;
             if (name and subgroup and groups[subgroup]) then
                 if (UnitExists(unit)) then
                     name = Util.FullerName(name, Util.UnitName(unit));
                 end
                 if (name and not Util.isSecret(name)) then
-                    table.insert(groups[subgroup].members, { name = name, classFile = classFile, unit = unit });
+                    table.insert(groups[subgroup].members, {
+                        name = name, classFile = classFile, unit = unit,
+                        raidIndex = i, isLeader = (rank == 2),
+                    });
                 end
             end
         end
@@ -58,6 +61,26 @@ function Roster.BuildGroups()
     end
 
     return { inRaid = inRaid, inParty = inParty, groups = groups };
+end
+
+--- The grid as plain names for RaidArrange.lua: layout[g] = { names in
+--- raid-index order }, plus the raid leader's name and a name -> raid index
+--- map (raid indices change after every move, so callers re-read this
+--- instead of caching it).
+---@param groupsResult table result of Roster.BuildGroups()
+---@return table layout, string|nil leaderName, table indexByName
+function Roster.LayoutFromGroups(groupsResult)
+    local layout, indexByName, leaderName = {}, {}, nil;
+    for g = 1, MAX_GROUPS do
+        layout[g] = {};
+        local group = groupsResult.groups[g];
+        for _, member in ipairs(group and group.members or {}) do
+            table.insert(layout[g], member.name);
+            if (member.raidIndex) then indexByName[member.name] = member.raidIndex; end
+            if (member.isLeader) then leaderName = member.name; end
+        end
+    end
+    return layout, leaderName, indexByName;
 end
 
 --- guildName, guildRankName, guildRankIndex for a raid-roster unit token

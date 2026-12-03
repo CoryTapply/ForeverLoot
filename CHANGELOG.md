@@ -2,6 +2,13 @@
 
 ## 1.0.7
 
+### Raid groups
+
+- You can now plan raid groups from the Loot Council settings page. Drag a raider onto another raider to swap them, or onto an empty slot to move them there. Raiders you've moved get a blue border. Anyone in a raid can plan a layout, but only the raid leader or an assistant can apply it.
+- Click **Re-arrange Groups** to move everyone into the layout shown, including their slot order inside each group. ForeverLoot paces the moves so the server doesn't drop them, and it resends any that don't go through. Click the button again to stop.
+- Click **Reset** to throw away your changes and show the raid as it is now.
+- `/fl arrange` lists the moves Re-arrange Groups would make, without moving anyone.
+
 ### Loot responses
 
 - You can now share a response profile from the new **Share** section on the Loot Responses settings page. **Export** gives you a string to copy, and **Import** turns a pasted string into a new profile.
