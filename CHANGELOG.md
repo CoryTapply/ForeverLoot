@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.7
+
+### Loot responses
+
+- You can now share a response profile from the new **Share** section on the Loot Responses settings page. **Export** gives you a string to copy, and **Import** turns a pasted string into a new profile.
+- **Link in Chat** puts `[ForeverLoot Responses: Name]` in your chat box. Anyone with ForeverLoot sees it as a link, and clicking it imports the profile from you, like sharing a WeakAura. You need to be online for the link to work.
+- Any profile can now be the default. Pick it and click **Make Default** on the Loot Responses page. The default profile has a star next to its name and can't be deleted, so you can now delete the original "Default" profile once another profile is the default.
+- The **Duplicate** button is gone. To copy a profile, click **New** and tick **Duplicate current profile**.
+- Profile names can no longer contain `[`, `]`, `|` or `:`, because those characters break chat links.
+
 ## 1.0.6
 
 ### Settings

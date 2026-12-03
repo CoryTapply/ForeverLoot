@@ -10,8 +10,10 @@ when a session starts - see Responses.SessionSnapshot) and a HISTORY copy (an
 immutable {label,color,kind} record - see Responses.HistoryCopy) are built
 from it. UI code should never read/write FL.DB.responses directly - always
 through the functions here, so every validation rule lives in one
-place. Profiles are account-wide; "Default" always exists and can't be
-deleted.
+place. Profiles are account-wide. One profile is the default (db.default,
+"Default" on a fresh install): it always exists, can't be deleted, and is
+where deleting the active profile falls back to. Any profile can be made the
+default, which is how the original "Default" profile becomes deletable.
 
 Ids are only unique WITHIN a list, are never sent/stored outside that list's
 own lifetime (a session snapshot, or - never - history), and get reused after
@@ -34,6 +36,8 @@ local MAX_TEXT_RESPONSES = Responses.MAX_TEXT_RESPONSES;
 local MIN_LABEL_LENGTH = 1;
 local MAX_LABEL_LENGTH = Responses.MAX_LABEL_LENGTH;
 
+-- The name the default profile gets on a fresh install - after that, any
+-- profile can be the default (see Responses.SetDefaultProfile).
 Responses.PROFILE_DEFAULT = "Default";
 Responses.MAX_PROFILE_NAME_LENGTH = 24;
 local PROFILE_DEFAULT = Responses.PROFILE_DEFAULT;
@@ -108,11 +112,23 @@ function Responses.Init()
         };
         db.list = nil;
     end
-    if (not db.profiles[PROFILE_DEFAULT]) then
-        db.profiles[PROFILE_DEFAULT] = { list = Responses.CloneList(Responses.DEFAULT_LIST) };
+    -- db.default didn't exist before any profile could be the default - the
+    -- "Default" profile was always it.
+    if (not db.default or not db.profiles[db.default]) then
+        if (db.profiles[PROFILE_DEFAULT] or not next(db.profiles)) then
+            db.default = PROFILE_DEFAULT;
+        else
+            local names = {};
+            for name in pairs(db.profiles) do table.insert(names, name); end
+            table.sort(names, function(a, b) return a:lower() < b:lower(); end);
+            db.default = names[1];
+        end
+    end
+    if (not db.profiles[db.default]) then
+        db.profiles[db.default] = { list = Responses.CloneList(Responses.DEFAULT_LIST) };
     end
     if (not db.active or not db.profiles[db.active]) then
-        db.active = PROFILE_DEFAULT;
+        db.active = db.default;
     end
 
     -- Runs every login but is a no-op once each profile has its entry.
@@ -328,14 +344,27 @@ function Responses.GetActiveProfile()
     return FL.DB.responses.active;
 end
 
---- Sorted case-insensitively, with Default always first.
+function Responses.GetDefaultProfile()
+    return FL.DB.responses.default;
+end
+
+--- Makes `name` the default profile - the one that can't be deleted.
+function Responses.SetDefaultProfile(name)
+    local db = FL.DB.responses;
+    if (not db.profiles[name]) then return false, "Unknown profile."; end
+    db.default = name;
+    return true;
+end
+
+--- Sorted case-insensitively, with the default profile always first.
 function Responses.GetProfileNames()
+    local db = FL.DB.responses;
     local names = {};
-    for name in pairs(FL.DB.responses.profiles) do
-        if (name ~= PROFILE_DEFAULT) then table.insert(names, name); end
+    for name in pairs(db.profiles) do
+        if (name ~= db.default) then table.insert(names, name); end
     end
     table.sort(names, function(a, b) return a:lower() < b:lower(); end);
-    table.insert(names, 1, PROFILE_DEFAULT);
+    table.insert(names, 1, db.default);
     return names;
 end
 
@@ -347,6 +376,11 @@ function Responses.ValidateProfileName(name)
     end
     if (#trimmed > MAX_PROFILE_NAME_LENGTH) then
         return false, ("Profile names can be up to %d characters."):format(MAX_PROFILE_NAME_LENGTH);
+    end
+    -- These would break the "[ForeverLoot Responses: Name]" chat tag (see
+    -- Core/ResponsesShare.lua).
+    if (trimmed:find("[%[%]|:]")) then
+        return false, "Profile names can't use [ ] | or :";
     end
     for existing in pairs(FL.DB.responses.profiles) do
         if (Util.iEquals(existing, trimmed)) then
@@ -386,13 +420,14 @@ function Responses.SetActiveProfile(name)
     return true;
 end
 
---- Refuses Default. Deleting the active profile switches back to Default.
+--- Refuses the default profile. Deleting the active profile switches to the
+--- default one.
 function Responses.DeleteProfile(name)
     local db = FL.DB.responses;
-    if (name == PROFILE_DEFAULT) then return false, "The Default profile can't be deleted."; end
+    if (name == db.default) then return false, "Make another profile the default before deleting this one."; end
     if (not db.profiles[name]) then return false, "Unknown profile."; end
     db.profiles[name] = nil;
-    if (db.active == name) then db.active = PROFILE_DEFAULT; end
+    if (db.active == name) then db.active = db.default; end
     return true;
 end
 

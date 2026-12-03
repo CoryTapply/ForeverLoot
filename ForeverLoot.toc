@@ -25,6 +25,7 @@ Core\Init.lua
 Core\Constants.lua
 Core\Util.lua
 Core\Responses.lua
+Core\ResponsesShare.lua
 Core\WindowReopenLinks.lua
 Core\PixelPerfect.lua
 Core\Settings.lua

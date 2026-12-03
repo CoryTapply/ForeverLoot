@@ -540,7 +540,7 @@ Relayout = function(page)
     local statusHeight = page._statusText:IsShown() and (page._statusText:GetStringHeight() + 6) or 0;
     local leftColumnHeight = page._leftHeadingHeight + 6 + page._descHeight
         + 8 + page._listBox:GetHeight() + ADD_BUTTON_GAP + page._addButton:GetHeight() + statusHeight;
-    local rightColumnHeight = page._rightHeadingHeight + page._howItWorksHeight;
+    local rightColumnHeight = page._rightHeadingHeight + page._howItWorksHeight + page._shareHeight;
 
     page.contentBottomOverride = page.contentTop - page._previewHeadingHeight - page._stage:GetHeight()
         - Sizes.layout.sectionGap - math.max(leftColumnHeight, rightColumnHeight) - 20;
@@ -569,11 +569,17 @@ end
 
 --------------------------------------------------------------------------
 -- Footer: "Reset to Defaults" (left) + the profile switcher (right):
--- "Profile:" [dropdown] [New] [Duplicate] [Delete].
+-- "Profile:" [dropdown] [Make Default] [New] [Delete]. New's popup has a
+-- "Duplicate current profile" checkbox instead of a separate Duplicate button.
 --------------------------------------------------------------------------
 
 local PROFILE_DROPDOWN_WIDTH = 150;
 local PROFILE_BUTTON_WIDTH = 70;
+local MAKE_DEFAULT_BUTTON_WIDTH = 95;
+-- Same star the Loot Council roster uses for council members. Goes BEFORE
+-- the name: Skin.Dropdown shortens an over-long label one character at a
+-- time from the end, which would cut a trailing |A...|a markup in half.
+local DEFAULT_STAR = "|A:friends-icon-favorites:14:14|a ";
 local PROFILE_BUTTON_GAP = 6;
 local PROFILE_NAME_BOX_HEIGHT = 22;
 
@@ -607,8 +613,9 @@ RebuildProfileControls = function(page)
     end
 
     local options = {};
+    local defaultName = Responses.GetDefaultProfile();
     for _, name in ipairs(Responses.GetProfileNames()) do
-        table.insert(options, { value = name, label = name });
+        table.insert(options, { value = name, label = (name == defaultName) and (DEFAULT_STAR .. name) or name });
     end
 
     local dropdown = Skin.Dropdown(footer, {
@@ -622,18 +629,21 @@ RebuildProfileControls = function(page)
             afterProfileChange(page);
         end,
     });
-    dropdown.button:SetPoint("RIGHT", page._profileNewButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
+    dropdown.button:SetPoint("RIGHT", page._profileMakeDefaultButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
     page._profileDropdown = dropdown;
     page._profileLabel:ClearAllPoints();
     page._profileLabel:SetPoint("RIGHT", dropdown.button, "LEFT", -PROFILE_BUTTON_GAP, 0);
 
-    page._profileDeleteButton:SetEnabled(Responses.GetActiveProfile() ~= Responses.PROFILE_DEFAULT);
+    local activeIsDefault = Responses.GetActiveProfile() == defaultName;
+    page._profileDeleteButton:SetEnabled(not activeIsDefault);
+    page._profileMakeDefaultButton:SetEnabled(not activeIsDefault);
 end
 
---- The single-EditBox content for the New/Duplicate name prompt - built once
---- into the shared confirm popup's dialog, re-anchored on every open.
+--- The New Profile prompt's content (name box, error line, "Duplicate
+--- current profile" checkbox) - built once into the shared confirm popup's
+--- dialog, re-anchored on every open.
 local function ensureNameBox(page, popup)
-    if (page._profileNameBox) then return page._profileNameBox, page._profileNameError; end
+    if (page._profileNameBox) then return page._profileNameBox, page._profileNameError, page._profileDupCheck; end
     local dialog = popup.dialog;
 
     local editBox = CreateFrame("EditBox", nil, dialog, "BackdropTemplate");
@@ -666,19 +676,34 @@ local function ensureNameBox(page, popup)
         popup:Hide();
     end);
 
-    page._profileNameBox, page._profileNameError = editBox, errorText;
-    return editBox, errorText;
+    local dupCheck = CreateFrame("CheckButton", nil, dialog, "UICheckButtonTemplate");
+    Skin.Checkbox(dupCheck);
+    local dupLabel = dialog:CreateFontString(nil, "OVERLAY");
+    SetFont(dupLabel, "body");
+    dupLabel:SetTextColor(unpack(Colors.text));
+    dupLabel:SetText("Duplicate current profile");
+    dupLabel:SetPoint("LEFT", dupCheck, "RIGHT", Sizes.controls.checkboxLabelGap or 6, 0);
+    dupCheck.label = dupLabel;
+
+    page._profileNameBox, page._profileNameError, page._profileDupCheck = editBox, errorText, dupCheck;
+    return editBox, errorText, dupCheck;
 end
 
---- New (sourceList nil -> default responses) or Duplicate (sourceList = the
---- active profile's list) - same name prompt, different seed.
-local function promptNewProfile(page, title, suggestedName, sourceList)
+--- New Profile prompt. Unchecked, the new profile starts from the default
+--- responses; with "Duplicate current profile" checked, it starts as a copy
+--- of the active profile.
+local function promptNewProfile(page)
     local popup = getConfirmPopup(page);
-    local editBox, errorText = ensureNameBox(page, popup);
+    local editBox, errorText, dupCheck = ensureNameBox(page, popup);
 
-    popup.dialog.title:SetText(title);
+    local newName = Responses.UniqueProfileName("New Profile");
+    -- Ticking it only changes what the profile starts from - never the name.
+    dupCheck:SetChecked(false);
+
+    popup.dialog.title:SetText("New Profile");
     popup:SetButtons("Cancel", "Create", function()
         editBox:ClearFocus();
+        local sourceList = dupCheck:GetChecked() and Responses.GetList() or nil;
         local ok, err, name = Responses.CreateProfile(editBox:GetText(), sourceList);
         if (not ok) then SetStatus(page, "error", err); return; end
         afterProfileChange(page);
@@ -700,12 +725,18 @@ local function promptNewProfile(page, title, suggestedName, sourceList)
         errorText:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", -pad, y);
         errorText:SetText("");
         errorText:Show();
-        return y - 14 - popup.opts.sectionGap;
+        y = y - 14 - 4;
+
+        dupCheck:ClearAllPoints();
+        dupCheck:SetPoint("TOPLEFT", dialog, "TOPLEFT", pad, y);
+        dupCheck:Show();
+        dupCheck.label:Show();
+        return y - dupCheck:GetHeight() - popup.opts.sectionGap;
     end);
 
     -- After Show() - it re-enables the confirm button itself, and SetText
     -- fires OnTextChanged, which sets the real enabled state.
-    editBox:SetText(suggestedName);
+    editBox:SetText(newName);
     editBox:SetFocus();
     editBox:HighlightText();
 end
@@ -716,6 +747,8 @@ local function hideNameBox(page)
     if (page._profileNameBox) then
         page._profileNameBox:Hide();
         page._profileNameError:Hide();
+        page._profileDupCheck:Hide();
+        page._profileDupCheck.label:Hide();
     end
 end
 
@@ -749,7 +782,8 @@ local function buildFooter(footerFrame, page)
     deleteButton:HookScript("OnEnter", function(self)
         if (self:IsEnabled()) then return; end
         GameTooltip:SetOwner(self, "ANCHOR_TOP");
-        GameTooltip:AddLine("The Default profile can't be deleted");
+        GameTooltip:AddLine("The default profile can't be deleted");
+        GameTooltip:AddLine("Make another profile the default first.", 1, 1, 1, true);
         GameTooltip:Show();
     end);
     deleteButton:HookScript("OnLeave", function(self)
@@ -766,21 +800,37 @@ local function buildFooter(footerFrame, page)
     end);
     page._profileDeleteButton = deleteButton;
 
-    local duplicateButton = Widgets.CreateFlatButton(footerFrame, "Duplicate");
-    duplicateButton:SetSize(PROFILE_BUTTON_WIDTH, Sizes.controls.button);
-    duplicateButton:SetPoint("RIGHT", deleteButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
-    duplicateButton:SetScript("OnClick", function()
-        local active = Responses.GetActiveProfile();
-        promptNewProfile(page, "Duplicate Profile", Responses.UniqueProfileName(active .. " Copy"), Responses.GetList());
-    end);
-
     local newButton = Widgets.CreateFlatButton(footerFrame, "New");
     newButton:SetSize(PROFILE_BUTTON_WIDTH, Sizes.controls.button);
-    newButton:SetPoint("RIGHT", duplicateButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
-    newButton:SetScript("OnClick", function()
-        promptNewProfile(page, "New Profile", Responses.UniqueProfileName("New Profile"), nil);
-    end);
+    newButton:SetPoint("RIGHT", deleteButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
+    newButton:SetScript("OnClick", function() promptNewProfile(page); end);
     page._profileNewButton = newButton;
+
+    local makeDefaultButton = Widgets.CreateFlatButton(footerFrame, "Make Default");
+    makeDefaultButton:SetSize(MAKE_DEFAULT_BUTTON_WIDTH, Sizes.controls.button);
+    makeDefaultButton:SetPoint("RIGHT", newButton, "LEFT", -PROFILE_BUTTON_GAP, 0);
+    makeDefaultButton:SetMotionScriptsWhileDisabled(true);
+    makeDefaultButton:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP");
+        if (self:IsEnabled()) then
+            GameTooltip:AddLine("Make this the default profile");
+            GameTooltip:AddLine("The default profile can't be deleted, and it's the one you switch to when you delete the active profile.", 1, 1, 1, true);
+        else
+            GameTooltip:AddLine("This is already the default profile");
+        end
+        GameTooltip:Show();
+    end);
+    makeDefaultButton:HookScript("OnLeave", function(self)
+        if (GameTooltip:IsOwned(self)) then GameTooltip:Hide(); end
+    end);
+    makeDefaultButton:SetScript("OnClick", function()
+        local name = Responses.GetActiveProfile();
+        local ok, err = Responses.SetDefaultProfile(name);
+        if (not ok) then SetStatus(page, "error", err); return; end
+        RebuildProfileControls(page);
+        SetStatus(page, "success", ("\"%s\" is now the default profile"):format(name));
+    end);
+    page._profileMakeDefaultButton = makeDefaultButton;
 
     local profileLabel = footerFrame:CreateFontString(nil, "OVERLAY");
     SetFont(profileLabel, "small");
@@ -789,6 +839,294 @@ local function buildFooter(footerFrame, page)
     page._profileLabel = profileLabel;
 
     RebuildProfileControls(page);
+end
+
+--------------------------------------------------------------------------
+-- Share: Export / Import / Link in Chat (data side in Core/
+-- ResponsesShare.lua). One popup of its own - wider than the profile
+-- prompts' shared one - holding a string box, a preview line, and (import
+-- only) a profile-name box.
+--------------------------------------------------------------------------
+
+local SHARE_POPUP_WIDTH = 400;
+local SHARE_BOX_HEIGHT = 64;
+local SHARE_BUTTON_GAP = 6;
+local SHARE_DESC = "Share the active profile with another leader. Link in Chat works for anyone with ForeverLoot; they click the link to import it.";
+
+local function colorizedLabels(list)
+    local parts = {};
+    for _, entry in ipairs(list) do
+        if (not ((entry.kind == "mog" or entry.kind == "pvp") and entry.enabled == false)) then
+            table.insert(parts, ("|cff%s%s|r"):format(entry.color, entry.label));
+        end
+    end
+    return table.concat(parts, "  ");
+end
+
+local function ensureSharePopup(page)
+    if (page._share) then return page._share; end
+
+    local popup = Skin.ConfirmPopup(page.frame, { width = SHARE_POPUP_WIDTH, buttonWidth = 100 });
+    local dialog = popup.dialog;
+    local share = { popup = popup };
+
+    local box = CreateFrame("Frame", nil, dialog, "BackdropTemplate");
+    box:SetHeight(SHARE_BOX_HEIGHT);
+    Theme.Helpers.SetFlatBackdrop(box, Colors.lrEditBoxBg, Colors.lrEditBoxBorder, 1);
+
+    local scroll = CreateFrame("ScrollFrame", nil, box);
+    scroll:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -5);
+    scroll:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -6, 5);
+
+    local editBox = CreateFrame("EditBox", nil, scroll);
+    editBox:SetMultiLine(true);
+    editBox:SetAutoFocus(false);
+    SetFont(editBox, "small");
+    editBox:SetTextColor(unpack(Colors.description));
+    editBox:SetWidth(SHARE_POPUP_WIDTH - 2 * popup.opts.padding - 12);
+    scroll:SetScrollChild(editBox);
+    scroll:EnableMouseWheel(true);
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local range = self:GetVerticalScrollRange();
+        self:SetVerticalScroll(math.max(0, math.min(range, self:GetVerticalScroll() - delta * 14)));
+    end);
+    editBox:SetScript("OnCursorChanged", function(_, _, y, _, h)
+        local top = -y;
+        local current = scroll:GetVerticalScroll();
+        if (top < current) then
+            scroll:SetVerticalScroll(top);
+        elseif (top + h > current + scroll:GetHeight()) then
+            scroll:SetVerticalScroll(top + h - scroll:GetHeight());
+        end
+    end);
+    editBox:SetScript("OnEditFocusGained", function(self)
+        updateEditBoxBorder(box, true);
+        self:HighlightText();
+    end);
+    editBox:SetScript("OnEditFocusLost", function() updateEditBoxBorder(box, false); end);
+    editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+    box:EnableMouse(true);
+    box:SetScript("OnMouseDown", function() editBox:SetFocus(); end);
+
+    local preview = dialog:CreateFontString(nil, "OVERLAY");
+    SetFont(preview, "small");
+    preview:SetJustifyH("LEFT");
+    preview:SetWordWrap(true);
+
+    local nameLabel = dialog:CreateFontString(nil, "OVERLAY");
+    SetFont(nameLabel, "small");
+    nameLabel:SetTextColor(unpack(Colors.muted));
+    nameLabel:SetText("Save as profile:");
+
+    local nameBox = CreateFrame("EditBox", nil, dialog, "BackdropTemplate");
+    nameBox:SetHeight(PROFILE_NAME_BOX_HEIGHT);
+    Theme.Helpers.SetFlatBackdrop(nameBox, Colors.lrEditBoxBg, Colors.lrEditBoxBorder, 1);
+    SetFont(nameBox, "body");
+    nameBox:SetTextColor(unpack(Colors.text));
+    nameBox:SetTextInsets(6, 6, 0, 0);
+    nameBox:SetAutoFocus(false);
+    nameBox:SetMaxLetters(Responses.MAX_PROFILE_NAME_LENGTH);
+    nameBox:SetScript("OnEditFocusGained", function(self) updateEditBoxBorder(self, true); end);
+    nameBox:SetScript("OnEditFocusLost", function(self) updateEditBoxBorder(self, false); end);
+    nameBox:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+    nameBox:SetScript("OnEnterPressed", function()
+        if (popup.confirmButton:IsEnabled()) then popup:Confirm(); end
+    end);
+
+    share.box, share.editBox, share.preview = box, editBox, preview;
+    share.nameLabel, share.nameBox = nameLabel, nameBox;
+
+    -- Import mode: re-validates the pasted string and the name on every edit.
+    function share:RefreshImport()
+        local data, err = Responses.Share.Decode(self.editBox:GetText());
+        self.data = data;
+        local nameOk, nameErr = false, nil;
+        if (data) then
+            nameOk, nameErr = Responses.ValidateProfileName(self.nameBox:GetText());
+        end
+
+        if (err) then
+            self.preview:SetTextColor(unpack(Colors.lrErrorText));
+            self.preview:SetText(err);
+        elseif (not data) then
+            self.preview:SetTextColor(unpack(Colors.muted));
+            self.preview:SetText("Paste a ForeverLoot responses string above.");
+        elseif (not nameOk and Util.Trim(self.nameBox:GetText()) ~= "") then
+            self.preview:SetTextColor(unpack(Colors.lrErrorText));
+            self.preview:SetText(nameErr);
+        else
+            self.preview:SetTextColor(unpack(Colors.text));
+            self.preview:SetText(colorizedLabels(data.list));
+        end
+        popup:SetConfirmEnabled(data ~= nil and nameOk);
+    end
+
+    editBox:SetScript("OnTextChanged", function(self, isUserInput)
+        if (share.mode == "export") then
+            -- Read-only: put the string back if it was typed over.
+            if (isUserInput) then
+                self:SetText(share.exportString);
+                self:HighlightText();
+            end
+            return;
+        end
+        local hadData = share.data ~= nil;
+        share:RefreshImport();
+        -- A freshly pasted string suggests its own profile name.
+        if (share.data and not hadData) then
+            nameBox:SetText(Responses.UniqueProfileName(share.data.name));
+        end
+    end);
+    nameBox:SetScript("OnTextChanged", function()
+        if (share.mode == "import") then share:RefreshImport(); end
+    end);
+
+    page._share = share;
+    return share;
+end
+
+--- Lays the share popup's content out top-down; `withName` adds the
+--- profile-name row (import only).
+local function layoutShareContent(share, withName)
+    local popup = share.popup;
+    return function(dialog, y)
+        local pad = popup.opts.padding;
+        share.box:ClearAllPoints();
+        share.box:SetPoint("TOPLEFT", dialog, "TOPLEFT", pad, y);
+        share.box:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", -pad, y);
+        y = y - SHARE_BOX_HEIGHT - 6;
+
+        share.preview:ClearAllPoints();
+        share.preview:SetPoint("TOPLEFT", dialog, "TOPLEFT", pad, y);
+        share.preview:SetWidth(SHARE_POPUP_WIDTH - 2 * pad);
+        y = y - math.max(14, share.preview:GetStringHeight()) - popup.opts.sectionGap;
+
+        share.nameLabel:SetShown(withName);
+        share.nameBox:SetShown(withName);
+        if (withName) then
+            share.nameLabel:ClearAllPoints();
+            share.nameLabel:SetPoint("LEFT", dialog, "TOPLEFT", pad, y - PROFILE_NAME_BOX_HEIGHT / 2);
+            share.nameBox:ClearAllPoints();
+            share.nameBox:SetPoint("TOPLEFT", dialog, "TOPLEFT", pad + share.nameLabel:GetStringWidth() + 8, y);
+            share.nameBox:SetPoint("TOPRIGHT", dialog, "TOPRIGHT", -pad, y);
+            y = y - PROFILE_NAME_BOX_HEIGHT - popup.opts.sectionGap;
+        end
+        return y;
+    end;
+end
+
+local function showExport(page)
+    local share = ensureSharePopup(page);
+    local popup = share.popup;
+    local name = Responses.GetActiveProfile();
+    share.mode = "export";
+    share.exportString = Responses.Share.Export(name);
+
+    popup.dialog.title:SetText(("Export \"%s\""):format(name));
+    popup:SetButtons("Close", "Link in Chat", function()
+        Responses.Share.LinkInChat(name);
+    end);
+    Skin.SetButtonVariant(popup.confirmButton, "primary");
+    Skin.SetButtonVariant(popup.cancelButton, "default");
+
+    share.editBox:SetText(share.exportString);
+    share.preview:SetTextColor(unpack(Colors.muted));
+    share.preview:SetText("Press Ctrl+C to copy, then paste it into the other leader's Import box.");
+    popup:Show(layoutShareContent(share, false));
+    share.editBox:SetFocus();
+    share.editBox:HighlightText();
+end
+
+--- `prefill`/`source` come from a clicked chat link (see
+--- Responses.Share.OnImportRequested below); a plain Import opens empty.
+local function showImport(page, prefill, source)
+    local share = ensureSharePopup(page);
+    local popup = share.popup;
+    share.mode = "import";
+    share.data = nil;
+
+    popup.dialog.title:SetText(source and ("Import from %s"):format(source) or "Import Responses");
+    popup:SetButtons("Cancel", "Import", function()
+        local data = share.data;
+        if (not data) then return; end
+        local ok, err, name = Responses.CreateProfile(share.nameBox:GetText(), data.list);
+        if (not ok) then SetStatus(page, "error", err); return; end
+        afterProfileChange(page);
+        SetStatus(page, "success", ("Imported \"%s\" and switched to it"):format(name));
+    end, function()
+        share.editBox:ClearFocus();
+        share.nameBox:ClearFocus();
+    end);
+    Skin.SetButtonVariant(popup.confirmButton, "primary");
+    Skin.SetButtonVariant(popup.cancelButton, "default");
+
+    share.nameBox:SetText("");
+    share.editBox:SetText(prefill or "");
+    share:RefreshImport();
+    if (share.data) then share.nameBox:SetText(Responses.UniqueProfileName(share.data.name)); end
+
+    -- Laid out after the text is in, so the preview line's height is real.
+    popup:Show(layoutShareContent(share, true));
+    share:RefreshImport(); -- Show() re-enables Import; put the real state back
+    if (prefill) then
+        share.nameBox:SetFocus();
+        share.nameBox:HighlightText();
+    else
+        share.editBox:SetFocus();
+    end
+end
+
+--- "Share" heading + one-line description + [Export] [Import] [Link in
+--- Chat], under "How it works" in the right column. Returns frame, height.
+local function buildShareSection(page, width)
+    local frame = CreateFrame("Frame", nil, page.frame);
+    frame:SetWidth(width);
+
+    local heading, headingHeight = buildHeading(frame, width, "Share");
+    heading:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0);
+
+    local desc = frame:CreateFontString(nil, "OVERLAY");
+    SetFont(desc, "small");
+    desc:SetTextColor(unpack(Colors.description));
+    desc:SetJustifyH("LEFT");
+    desc:SetWidth(width);
+    desc:SetText(SHARE_DESC);
+    desc:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, 0);
+
+    local buttonWidth = math.floor((width - 2 * SHARE_BUTTON_GAP) / 3);
+    local function addButton(label, onClick, anchor)
+        local button = Widgets.CreateFlatButton(frame, label);
+        button:SetSize(buttonWidth, Sizes.controls.button);
+        if (anchor) then
+            button:SetPoint("LEFT", anchor, "RIGHT", SHARE_BUTTON_GAP, 0);
+        else
+            button:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -8);
+        end
+        button:SetScript("OnClick", onClick);
+        return button;
+    end
+
+    local exportButton = addButton("Export", function() showExport(page); end);
+    local importButton = addButton("Import", function() showImport(page); end, exportButton);
+    addButton("Link in Chat", function()
+        if (not Responses.Share.LinkInChat()) then
+            SetStatus(page, "error", "Couldn't open the chat box.");
+        end
+    end, importButton);
+
+    local height = headingHeight + desc:GetStringHeight() + 8 + Sizes.controls.button;
+    frame:SetHeight(height);
+    return frame, height;
+end
+
+-- Set by the page builder below - pages are built the first time they're
+-- selected.
+local builtPage;
+
+-- A clicked chat link (Core/ResponsesShare.lua) has already opened Settings
+-- on this page by the time this runs.
+Responses.Share.OnImportRequested = function(exportString, source)
+    if (builtPage) then showImport(builtPage, exportString, source); end
 end
 
 --------------------------------------------------------------------------
@@ -876,9 +1214,14 @@ FL.UI.SettingsWindow.RegisterPage("lootresponses", "Loot Responses", function(pa
     howItWorks:SetPoint("TOPLEFT", rightHeading, "BOTTOMLEFT", 0, 0);
     page._howItWorksHeight = howItWorks:GetHeight();
 
+    local shareSection, shareHeight = buildShareSection(page, colWidth);
+    shareSection:SetPoint("TOPLEFT", howItWorks, "BOTTOMLEFT", 0, -Sizes.layout.sectionGap);
+    page._shareHeight = Sizes.layout.sectionGap + shareHeight;
+
     page.frame:HookScript("OnHide", function()
         if (page._palette) then page._palette:Close(); end
     end);
 
+    builtPage = page;
     RebuildList(page);
 end, 45, { footer = buildFooter });
