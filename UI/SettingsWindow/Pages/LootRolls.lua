@@ -3,15 +3,18 @@ Loot Rolls settings page: the Group Loot popup-replacement/lock checkboxes
 (unchanged from the old ConfigWindow), a "Loot Chat" section (LootChat.lua)
 controlling the "X receives loot: [item]" chat log, and an "Automatic Rolls"
 section (AutoRoll.lua, UI/AutoRollPopup.lua, /fl autoroll) controlling
-auto-Need/Greed/Pass in raids (and dungeons, via /fl autoroll). Both of the latter are full-width sections
+auto-Need/Greed/Pass in raids (and dungeons, via /fl autoroll), and a "Skip
+Roll Confirmation" section (GroupLootRoll.lua's CONFIRM_LOOT_ROLL handler)
+listing items whose roll confirmation popup is accepted automatically. All
+three of the latter are full-width sections
 below the normal 2-column grid, each itself split into its own 2-column
 layout (checkboxes/radios left, an item list right), since Widgets.lua's
 page:Section only supports the page's own top-level 2-column arrangement,
 not a section-internal split - see nextSectionTop below for how a second
 full-width section stacks correctly under the first.
 
-Both item lists (the "Also print these items" one here and the "Always roll
-on these items" one below) are built from the shared
+All three item lists ("Also print these items", "Automatic Roll
+Overrides" and "Skip confirmation on these items") are built from the shared
 UI/SettingsWindow/ItemListEditor.lua widget.
 ]]
 
@@ -502,9 +505,115 @@ FL.UI.SettingsWindow.RegisterPage("lootrolls", "Loot Rolls", function(page)
     -- resetting contentBottomOverride to nil first is what makes
     -- nextSectionTop fall back to that instead of reusing the previous
     -- pass's final (Automatic Rolls) bottom.
+    --------------------------------------------------------------------------
+    -- "Skip Roll Confirmation" section - full width, stacked under Automatic
+    -- Rolls above, same internal 2-column split as Loot Chat (checkbox left,
+    -- item list right). Listed items have Blizzard's "are you sure?" roll
+    -- confirmation (e.g. Need on a Bind-on-Pickup item) accepted for the
+    -- player - see GroupLootRoll.lua's onConfirmLootRoll. It never picks
+    -- the roll type itself.
+    --------------------------------------------------------------------------
+
+    local scOuterTop = nextSectionTop(page);
+
+    local scOuter = CreateFrame("Frame", nil, page.frame);
+    scOuter:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, scOuterTop);
+    scOuter:SetWidth(page.contentWidth);
+
+    local scTitle = scOuter:CreateFontString(nil, "OVERLAY");
+    SetFont(scTitle, "sectionHeader");
+    scTitle:SetTextColor(unpack(Colors.gold));
+    scTitle:SetPoint("TOPLEFT", scOuter, "TOPLEFT", 0, 0);
+    scTitle:SetText("Skip Roll Confirmation");
+
+    local scDivider = scOuter:CreateTexture(nil, "ARTWORK");
+    scDivider:SetColorTexture(unpack(Colors.divider));
+    scDivider:SetPoint("TOPLEFT", scTitle, "BOTTOMLEFT", 0, -6);
+    scDivider:SetPoint("TOPRIGHT", scOuter, "TOPRIGHT", 0, 0);
+    FL.Pixel.SetLineHeight(scDivider, 1);
+
+    local scInnerTop = -(scTitle:GetStringHeight() + 6 + Sizes.layout.rowGap);
+
+    local scLeftFrame = CreateFrame("Frame", nil, scOuter);
+    scLeftFrame:SetPoint("TOPLEFT", scOuter, "TOPLEFT", 0, scInnerTop);
+    scLeftFrame:SetWidth(colWidth);
+
+    local scLeftSection = setmetatable({
+        page = page,
+        frame = scLeftFrame,
+        width = colWidth,
+        startY = 0,
+        nextRowY = 0,
+        rows = {},
+        items = {},
+    }, Widgets.SectionMethods);
+
+    local skipConfirmEditor; -- assigned below, referenced by this checkbox's onChange
+
+    scLeftSection:Checkbox{
+        key = "loot.skipRollConfirm.enabled",
+        label = "Skip roll confirmation for these items",
+        desc = "Hides the \"are you sure?\" popup when you roll on a listed item, like Need on a Bind on Pickup item. You still choose Need, Greed or Pass yourself.",
+        default = true,
+        onChange = function() skipConfirmEditor:Refresh(); end,
+    };
+
+    local scRightFrame = CreateFrame("Frame", nil, scOuter);
+    scRightFrame:SetPoint("TOPLEFT", scOuter, "TOPLEFT", colWidth + COLUMN_GAP, scInnerTop);
+    scRightFrame:SetWidth(colWidth);
+
+    local function getSortedSkipConfirmItemIDs()
+        local list = {};
+        for itemID, order in pairs(FL.Settings.GetSkipRollConfirmItems()) do
+            table.insert(list, { itemID = itemID, order = order });
+        end
+        table.sort(list, function(a, b) return a.order > b.order; end);
+
+        local ids = {};
+        for _, entry in ipairs(list) do table.insert(ids, entry.itemID); end
+        return ids;
+    end
+
+    skipConfirmEditor = ItemListEditor.Create(scRightFrame, {
+        width = colWidth,
+        headerLabel = "Skip confirmation on these items",
+        emptyText = "No items. Every roll that needs confirming will ask.",
+        GetItems = getSortedSkipConfirmItemIDs,
+        IsAlreadyListed = FL.Settings.IsSkipRollConfirmItem,
+        ValidateAdd = function() return true; end, -- no quality restriction
+        AddItem = FL.Settings.AddSkipRollConfirmItem,
+        RemoveItem = FL.Settings.RemoveSkipRollConfirmItem,
+        FormatAddedStatus = function(name) return "Added " .. name .. "."; end,
+        FormatRemovedStatus = function(name) return "Removed " .. name .. "."; end,
+        GetHeaderCountText = function(items)
+            return #items == 1 and "1 item" or (#items .. " items");
+        end,
+        IsEnabled = FL.Settings.GetSkipRollConfirmEnabled,
+    });
+
+    -- Like "Also print these items", "Reset This Page" leaves this list
+    -- alone - only the checkbox above resets.
+    table.insert(page.refreshers, function() skipConfirmEditor:Refresh(); end);
+
+    -- Same shape as layoutLootChatSection above.
+    local function layoutSkipConfirmSection(top)
+        scOuter:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, top);
+        local leftHeight = scLeftSection:Reflow();
+        -- See rightFrame's own SetHeight in the Loot Chat section above for
+        -- why this container needs an explicit height.
+        scRightFrame:SetHeight(skipConfirmEditor.frame:GetHeight());
+        local sectionContentHeight = math.max(leftHeight, skipConfirmEditor.frame:GetHeight());
+        local height = (-scInnerTop) + sectionContentHeight;
+        scOuter:SetHeight(height);
+        return top - height;
+    end
+
+    page.contentBottomOverride = layoutSkipConfirmSection(scOuterTop);
+
     page:AddLayoutHook(function()
         page.contentBottomOverride = nil;
         page.contentBottomOverride = layoutLootChatSection(nextSectionTop(page));
         page.contentBottomOverride = layoutAutoRollSection(nextSectionTop(page));
+        page.contentBottomOverride = layoutSkipConfirmSection(nextSectionTop(page));
     end);
 end, 30);

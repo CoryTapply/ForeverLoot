@@ -750,11 +750,6 @@ FL.UI.Sizes = {
             passIconOffsetY = 0,
             greedIconOffsetY = -1,
             buttonGap = 2,
-            -- Not a guessed literal: UI/GroupLootFrame.lua measures "60s" in
-            -- the seconds label's own font the first time a row is built and
-            -- caches the result here, so every row's label is exactly wide
-            -- enough to never clip.
-            secsWidth = nil,
             timerLabelGap = 5,
         },
 

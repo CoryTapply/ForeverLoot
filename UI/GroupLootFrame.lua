@@ -22,6 +22,7 @@ local Theme = FL.Theme;
 local Pixel = FL.Pixel;
 local Colors = FL.UI.Colors;
 local Sizes = FL.UI.Sizes.groupLoot;
+local FontSizes = FL.UI.Sizes.fonts;
 local SetFont = FL.UI.SetFont;
 local Skin = FL.UI.Skin;
 
@@ -110,7 +111,7 @@ local pendingConfirmRollID;
 local render, paintRow, closeRow, finishClose, removeFromOrder;
 local onOptionClick, onButtonEnter, onButtonLeave, clearButtonHover, updateOptionButton, showButtonTooltip;
 local updateRowTimer, applyTimerVariant, updateTimers;
-local truncateToWidth, fitNameText, skinPanel, sizeButtonIcon, buildOptionButton, createGrip, createHeader, createIdle, createMoreBar, createRow;
+local truncateToWidth, fitNameText, layoutRowLines, skinPanel, sizeButtonIcon, buildOptionButton, createGrip, createHeader, createIdle, createMoreBar, createRow;
 local ensureFrame, reapplyBorders;
 
 --------------------------------------------------------------------------
@@ -159,6 +160,49 @@ fitNameText = function(fontString, text, maxWidth)
     end
 
     truncateToWidth(fontString, text, maxWidth);
+end
+
+-- Positions a row's two lines (name on top, timer bar + seconds label on
+-- the bottom) as one block vertically centered in the row, and sizes the
+-- seconds label. Re-run on every paintRow rather than once at createRow:
+-- rows are built at PLAYER_LOGIN, when a font face may not have loaded yet
+-- (GetLineHeight/GetStringWidth can read 0 or short, collapsing the block
+-- so the bar rides up into the name), and a later font-face change on the
+-- Appearance page swaps the face without anything re-anchoring the rows.
+-- Measured values are floored at the role's configured point size so a
+-- not-yet-loaded font can never collapse the layout.
+layoutRowLines = function(row)
+    local nameText, secondsLabel, track = row.nameText, row.secondsLabel, row.timerBar.track;
+
+    -- Measured at the full "body" size - fitNameText may shrink it after,
+    -- but the name stays centered on the same line (anchored by center).
+    SetFont(nameText, "body");
+    local nameLineHeight = math.max(nameText:GetLineHeight() or 0, FontSizes.body);
+    local barLineHeight = math.max(Sizes.timer.trackHeight, secondsLabel:GetLineHeight() or 0, FontSizes.small);
+    local blockHeight = nameLineHeight + Sizes.row.lineGap + barLineHeight;
+    local barLineCenterY = -blockHeight / 2 + barLineHeight / 2;
+
+    -- Sized off the widest string it can ever show ("999s" covers rolls up
+    -- to ~16 minutes) - SetWordWrap(false) truncates to "..." rather than
+    -- clipping, so too narrow a width would hide the value entirely.
+    local currentText = secondsLabel:GetText();
+    secondsLabel:SetText("999s");
+    local secsWidth = math.max(secondsLabel:GetStringWidth() or 0, FontSizes.small * 2.5) + 2;
+    secondsLabel:SetText(currentText);
+    secondsLabel:SetWidth(secsWidth);
+
+    nameText:ClearAllPoints();
+    nameText:SetPoint("LEFT", row.middle, "LEFT", 0, blockHeight / 2 - nameLineHeight / 2);
+
+    -- secondsLabel's own anchor pins the bar line's Y once; the bar's
+    -- RIGHT point inherits that same Y by chaining off secondsLabel's LEFT
+    -- (rather than re-deriving barLineCenterY a second time), so the two
+    -- can never end up a pixel apart vertically.
+    secondsLabel:ClearAllPoints();
+    secondsLabel:SetPoint("RIGHT", row.middle, "RIGHT", 0, barLineCenterY);
+    track:ClearAllPoints();
+    track:SetPoint("LEFT", row.middle, "LEFT", 0, barLineCenterY);
+    track:SetPoint("RIGHT", secondsLabel, "LEFT", -Sizes.row.timerLabelGap, 0);
 end
 
 -- Solid panel chrome every piece of this stack shares: flat fill+border via
@@ -462,6 +506,12 @@ createRow = function()
         GameTooltip:Show();
     end);
     iconButton:SetScript("OnLeave", function() GameTooltip:Hide(); end);
+    -- Shift-click links the item in chat, ctrl-click opens the Dressing
+    -- Room, same as every other item icon in the addon.
+    iconButton:SetScript("OnClick", function()
+        if (not row.rollID) then return; end
+        Util.HandleItemLinkClick(GetLootRollItemLink(row.rollID));
+    end);
 
     -- Buttons anchored right-to-left off the row's own right edge first, so
     -- the middle column below can anchor its own right edge to needButton.
@@ -489,8 +539,8 @@ createRow = function()
     middle:SetPoint("RIGHT", needButton, "LEFT", -Sizes.row.partGap, 0);
 
     -- Line 1: name (+ "x<count>"), truncated with an ellipsis, then an
-    -- optional bind pill immediately after it. Positioned below, once its
-    -- and secondsLabel's real line heights are known.
+    -- optional bind pill immediately after it. Positioned by
+    -- layoutRowLines on every paint.
     local nameText = middle:CreateFontString(nil, "OVERLAY");
     SetFont(nameText, "body");
     nameText:SetJustifyH("LEFT");
@@ -512,18 +562,6 @@ createRow = function()
     secondsLabel:SetJustifyH("RIGHT");
     secondsLabel:SetWordWrap(false);
 
-    -- Measured once off the widest string it can ever show, not a guessed
-    -- fixed width - roll durations aren't always under 100s (some rolls run
-    -- 3 digits), and a width measured off "60s" native-truncates a 3-digit
-    -- value down to "…" (SetWordWrap(false) truncates rather than clipping
-    -- raw). "999s" covers up to ~16 minutes, cached onto Sizes so every row
-    -- reuses the same measurement.
-    if (not Sizes.row.secsWidth) then
-        secondsLabel:SetText("999s");
-        Sizes.row.secsWidth = secondsLabel:GetStringWidth() + 2;
-    end
-    secondsLabel:SetWidth(Sizes.row.secsWidth);
-
     -- Shared with UI/RespondWindow.lua's and UI/RollWindow.lua's own timer
     -- bars (see Skin.TimerBar's own header comment for the fill/glow/pulse
     -- mechanics) - only the track's size/position and its per-roll colors
@@ -543,26 +581,8 @@ createRow = function()
         trackBorder = Colors.groupLootTrackBorder,
     });
 
-    -- Name+gap+bar-line treated as one block, vertically centered in the
-    -- row (name on top, the bar line - track+label - on the bottom). Line
-    -- heights come from the fonts themselves (GetLineHeight), not a guessed
-    -- constant.
-    local nameLineHeight = nameText:GetLineHeight();
-    local barLineHeight = math.max(Sizes.timer.trackHeight, secondsLabel:GetLineHeight());
-    local blockHeight = nameLineHeight + Sizes.row.lineGap + barLineHeight;
-    local barLineCenterY = -blockHeight / 2 + barLineHeight / 2;
-
-    -- Anchored by its vertical center (not its top) so a name shrunk by
-    -- fitNameText stays centered on the same line instead of riding high.
-    nameText:SetPoint("LEFT", middle, "LEFT", 0, blockHeight / 2 - nameLineHeight / 2);
-
-    -- secondsLabel's own anchor pins the bar line's Y once; the bar's
-    -- RIGHT point inherits that same Y by chaining off secondsLabel's LEFT
-    -- (rather than re-deriving barLineCenterY a second time), so the two
-    -- can never end up a pixel apart vertically.
-    secondsLabel:SetPoint("RIGHT", middle, "RIGHT", 0, barLineCenterY);
-    timerBar.track:SetPoint("LEFT", middle, "LEFT", 0, barLineCenterY);
-    timerBar.track:SetPoint("RIGHT", secondsLabel, "LEFT", -Sizes.row.timerLabelGap, 0);
+    -- Vertical placement of the name and bar lines is done by
+    -- layoutRowLines on every paint, not here - see its own comment.
 
     -- Close/fade-out animation - plays on click (before the server even
     -- responds) or when the engine reports the roll is over; finishClose
@@ -647,6 +667,8 @@ paintRow = function(row, rollID)
     else
         row.pill:Hide();
     end
+
+    layoutRowLines(row);
 
     local label = roll.itemName or "";
     if (roll.itemCount and roll.itemCount > 1) then label = label .. " x" .. roll.itemCount; end

@@ -346,7 +346,7 @@ function Util.IsMouseOverVisible(region, scrollFrame)
 end
 
 -- Shared shift/ctrl-click behavior for every item-icon button in the addon
--- (RollWindow, TradeQueueWindow, SoftResImportWindow): shift-click inserts the
+-- (RollWindow, GroupLootFrame, TradeQueueWindow, SoftResImportWindow): shift-click inserts the
 -- item's chat link into the open chat edit box, ctrl-click opens the
 -- Dressing Room preview. Returns true if the click was one of those two, so
 -- a caller with its own plain-click behavior (e.g. TradeQueueWindow's

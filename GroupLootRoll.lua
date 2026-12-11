@@ -391,13 +391,24 @@ end
 -- CANCEL_LOOT_ROLL follows this). Blizzard's UIParent answers this same
 -- event with its own StaticPopup "CONFIRM_LOOT_ROLL" (whose OnAccept calls
 -- ConfirmLootRoll), and that popup is the only confirmation the player sees.
+local function shouldSkipConfirm(rollID)
+    if (not FL.Settings.GetSkipRollConfirmEnabled()) then return false; end
+    local roll = ActiveRolls[rollID];
+    local itemLink = (roll and roll.itemLink) or GetLootRollItemLink(rollID);
+    local itemID = itemLink and tonumber(itemLink:match("item:(%d+)"));
+    return FL.Settings.IsSkipRollConfirmItem(itemID);
+end
+
 local function onConfirmLootRoll(rollID, rollType, confirmReason)
     -- An auto-rolled item's BoP confirm must never block on the player -
     -- finish the roll FL.AutoRoll already decided on, then close Blizzard's
     -- popup for it. Deferred a frame so the hide lands whether UIParent's
     -- handler runs before or after this one; StaticPopup_Hide matches on
     -- dialog.data == rollID, so other rolls' popups are untouched.
-    if (pendingAuto[rollID]) then
+    -- Same for an item on the Loot Rolls page's "Skip Roll Confirmation"
+    -- list - the player (or FL.AutoRoll) already picked the roll type, this
+    -- only accepts the confirmation for them.
+    if (pendingAuto[rollID] or shouldSkipConfirm(rollID)) then
         pendingAuto[rollID] = nil;
         GroupLootRoll.ConfirmRoll(rollID, rollType);
         C_Timer.After(0, function()

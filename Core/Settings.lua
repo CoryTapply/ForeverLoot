@@ -55,6 +55,15 @@ function Settings.Init()
     ar.nextOrder = ar.nextOrder or 1;
     ar.sessionChoices = ar.sessionChoices or {}; -- [instanceID] = "manual"|"need"|"greed"|"pass"
 
+    -- Loot Rolls > Skip Roll Confirmation section (GroupLootRoll.lua's
+    -- CONFIRM_LOOT_ROLL handler). Plain data only, same reasoning as
+    -- s.lootMessages above.
+    s.skipRollConfirm = s.skipRollConfirm or {};
+    local src = s.skipRollConfirm;
+    src.enabled = (src.enabled == nil) and true or (src.enabled == true);
+    src.items = src.items or {}; -- [itemID] = addedOrder
+    src.nextItemOrder = src.nextItemOrder or 0;
+
     -- Announcements settings page > "Raid Chat" section. Each field gates
     -- one chat announcement/reply sent by SoftRes.lua / RollTracker.lua - see
     -- FL.Settings.GetRaidChat*/SetRaidChat* below for which. All default on.
@@ -456,6 +465,40 @@ function Settings.SetAutoRollSessionChoice(instanceID, choice)
 end
 
 --------------------------------------------------------------------------
+-- Loot Rolls settings page, "Skip Roll Confirmation" section. Listed items
+-- have their CONFIRM_LOOT_ROLL (e.g. Need on a Bind-on-Pickup item)
+-- accepted automatically - the roll type is still whatever the player (or
+-- FL.AutoRoll) picked; only the confirmation popup is skipped.
+--------------------------------------------------------------------------
+
+function Settings.GetSkipRollConfirmEnabled()
+    return (FL.DB and FL.DB.settings and FL.DB.settings.skipRollConfirm and FL.DB.settings.skipRollConfirm.enabled) and true or false;
+end
+
+function Settings.SetSkipRollConfirmEnabled(enabled)
+    FL.DB.settings.skipRollConfirm.enabled = enabled and true or false;
+end
+
+-- Live table, not a copy - same convention as GetLootExtraItems.
+function Settings.GetSkipRollConfirmItems()
+    return FL.DB and FL.DB.settings and FL.DB.settings.skipRollConfirm and FL.DB.settings.skipRollConfirm.items or {};
+end
+
+function Settings.IsSkipRollConfirmItem(itemID)
+    return itemID ~= nil and Settings.GetSkipRollConfirmItems()[itemID] ~= nil;
+end
+
+function Settings.AddSkipRollConfirmItem(itemID)
+    local src = FL.DB.settings.skipRollConfirm;
+    src.nextItemOrder = (src.nextItemOrder or 0) + 1;
+    src.items[itemID] = src.nextItemOrder;
+end
+
+function Settings.RemoveSkipRollConfirmItem(itemID)
+    FL.DB.settings.skipRollConfirm.items[itemID] = nil;
+end
+
+--------------------------------------------------------------------------
 -- Announcements settings page (UI/SettingsWindow/Pages/Announcements.lua),
 -- "Raid Chat" section. Each checkbox individually gates one chat
 -- announcement/reply - see SoftRes.lua:300 (import), SoftRes.lua's
@@ -580,6 +623,7 @@ local PATHS = {
     ["loot.chat.hideBlizzardMain"] = { get = Settings.GetLootHideBlizzardMain, set = Settings.SetLootHideBlizzardMain },
     ["loot.chat.lootTab"] = { get = Settings.GetLootTabEnabled, set = Settings.SetLootTabEnabled },
     ["autoRoll.mode"] = { get = Settings.GetAutoRollMode, set = Settings.SetAutoRollMode },
+    ["loot.skipRollConfirm.enabled"] = { get = Settings.GetSkipRollConfirmEnabled, set = Settings.SetSkipRollConfirmEnabled },
     -- Reset-only path - "Reset This Page" wipes sessionChoices but never
     -- overrides (clearing those would need its own confirm first).
     ["autoRoll.clearSessionChoices"] = {

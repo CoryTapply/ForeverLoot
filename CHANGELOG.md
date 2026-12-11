@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.9
+
+### Loot rolls
+
+- New **Skip Roll Confirmation** section on the Loot Rolls settings page. Add items to its list and ForeverLoot accepts the "are you sure?" popup for you when you roll on them, like Need on a Bind on Pickup item. You still choose Need, Greed or Pass yourself. Untick **Skip roll confirmation for these items** to turn it off without clearing the list.
+- Shift-click an item's icon on the group loot roll popup to link it in chat, or ctrl-click it to preview it in the Dressing Room.
+- Fixed the group loot roll popup's timer bar sometimes sitting too high and touching the item name, and the item name and timer bar overlapping after you change the font on the Appearance page.
+
 ## 1.0.8
 
 ### Commands
