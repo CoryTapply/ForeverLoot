@@ -555,12 +555,18 @@ end
 
 -- Called from Trade.AttemptTradeForQueueEntry (both the manual retry above
 -- and the automatic attempt made right after an award) just before the
--- underlying Trade.AttemptTrade call.
-function TradeQueueWindow.NotifyAttemptStarted(entry)
+-- underlying Trade.AttemptTrade call. `autoFill` is set when Trade.lua's
+-- autoFillForPartner is adding the item to a trade that's already open.
+function TradeQueueWindow.NotifyAttemptStarted(entry, autoFill)
     if (not frame) then return; end
 
     local classFile = Util.lookupClass(Util.groupMembers(), entry.winner);
-    SetStatus("working", ("Opening trade with %s…"):format(Util.classColoredName(entry.winner or "?", classFile)));
+    local coloredWinner = Util.classColoredName(entry.winner or "?", classFile);
+    if (autoFill) then
+        SetStatus("working", ("Adding %s to the trade with %s…"):format(entry.itemLink or "?", coloredWinner));
+    else
+        SetStatus("working", ("Opening trade with %s…"):format(coloredWinner));
+    end
     TradeQueueWindow.Refresh();
 end
 

@@ -2,8 +2,15 @@
 
 ## 1.0.10
 
+### Trade queue
+
+- When a player with items waiting in the Trade Queue opens a trade with you, or you open one with them, ForeverLoot puts their items into the trade window for you. You still click **Trade** yourself. Turn it off with **Add Trade Queue items when a trade opens** on the General settings page.
+- Cancelling a trade now puts its items back to waiting in the Trade Queue window, instead of leaving them stuck on "Trading…" until you reload.
+- Trading two copies of the same item to the same player in one trade now removes both from the Trade Queue.
+
 ### Loot council
 
+- Hover the large item icon at the top of the loot council window to see the selected item's tooltip.
 - Fixed some loot history not syncing between guild members, and reassigned items sometimes showing up twice in history.
 
 ## 1.0.9

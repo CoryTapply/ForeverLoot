@@ -438,6 +438,16 @@ local function createHeaderRow()
     headerIconBorder:SetPoint("TOPLEFT", headerIcon, "TOPLEFT", -1, 1);
     headerIconBorder:SetPoint("BOTTOMRIGHT", headerIcon, "BOTTOMRIGHT", 1, -1);
     Theme.Helpers.SetFlatBackdrop(headerIconBorder, nil, Colors.transparent, 1);
+    headerIconBorder:EnableMouse(true);
+    headerIconBorder:SetScript("OnEnter", function(self)
+        if (not self.itemLink) then return; end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+        GameTooltip:SetHyperlink(self.itemLink);
+        GameTooltip:Show();
+    end);
+    headerIconBorder:SetScript("OnLeave", function(self)
+        if (GameTooltip:GetOwner() == self) then GameTooltip:Hide(); end
+    end);
 
     nextButton = Widgets.CreateFlatButton(header, NEXT_UNASSIGNED_LABEL, "primary");
     nextButton.mode = "next";
@@ -1618,6 +1628,8 @@ local function paintHeader(item, candidateCount, voteTotal)
         headerNameText:SetText("");
         headerTypeText:SetText("");
         headerIcon:SetTexture(FALLBACK_ICON);
+        headerIconBorder.itemLink = nil;
+        if (GameTooltip:GetOwner() == headerIconBorder) then GameTooltip:Hide(); end
         headerBadge:Hide();
         disenchantButton:SetEnabled(false);
         prevButton:SetEnabled(false);
@@ -1626,6 +1638,12 @@ local function paintHeader(item, candidateCount, voteTotal)
     end
 
     headerIcon:SetTexture(itemIcon(item));
+    if (headerIconBorder.itemLink ~= item.itemLink) then
+        headerIconBorder.itemLink = item.itemLink;
+        if (GameTooltip:GetOwner() == headerIconBorder) then
+            headerIconBorder:GetScript("OnEnter")(headerIconBorder);
+        end
+    end
     local quality = Util.GetItemQuality(item.itemLink);
     local qr, qg, qb = Util.GetItemQualityColor(quality);
     headerIconBorder:SetBackdropBorderColor(qr or 0.6, qg or 0.6, qb or 0.6);

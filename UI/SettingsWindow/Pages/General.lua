@@ -9,8 +9,8 @@ page:Section's normal 2-column grid) because more sounds/checkboxes are
 expected here later - see LootRolls.lua's own hand-built full-width "Loot
 Chat" section for the left-checkboxes/right-content pattern this follows.
 
-Below Sounds, a full-width "Trade Queue" section with the bag highlight
-toggle (BagHighlight.lua, EllesmereUI Bags or Baganator) - greyed out, with
+Below Sounds, a full-width "Trade Queue" section with the auto-fill toggle
+(Trade.lua) and the bag highlight toggle (BagHighlight.lua, EllesmereUI Bags or Baganator) - greyed out, with
 its desc swapped for a "requires" note, when neither bag addon is loaded.
 ]]
 
@@ -240,6 +240,13 @@ FL.UI.SettingsWindow.RegisterPage("general", "General", function(page)
         rows = {},
         items = {},
     }, Widgets.SectionMethods);
+
+    tradeSection:Checkbox{
+        key = "bags.tradeQueueAutoFill",
+        label = "Add Trade Queue items when a trade opens",
+        desc = "When you open a trade with a player who has items waiting in the Trade Queue, or they open one with you, their items go into the trade window automatically. You still click Trade yourself.",
+        default = true,
+    };
 
     local bagsAvailable = FL.BagHighlight.IsAvailable();
     local highlightRow = tradeSection:Checkbox{

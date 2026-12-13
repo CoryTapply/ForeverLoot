@@ -92,6 +92,8 @@ function Settings.Init()
     -- On by default; has no effect without EllesmereUI Bags or Baganator loaded.
     s.bags = s.bags or {};
     s.bags.tradeQueueHighlight = (s.bags.tradeQueueHighlight == nil) and true or (s.bags.tradeQueueHighlight == true);
+    -- Same section (Trade.lua's autoFillForPartner). On by default.
+    s.bags.tradeQueueAutoFill = (s.bags.tradeQueueAutoFill == nil) and true or (s.bags.tradeQueueAutoFill == true);
 
     -- Sync settings page (UI/SettingsWindow/Pages/Sync.lua). Read by
     -- Sync/Gate.lua's userReason, which also clears pausedThisLogin on an
@@ -275,6 +277,18 @@ end
 function Settings.SetBagTradeQueueHighlightEnabled(enabled)
     FL.DB.settings.bags.tradeQueueHighlight = enabled and true or false;
     if (FL.BagHighlight.Apply) then FL.BagHighlight.Apply(); end
+end
+
+-- Same section: place a player's queued items when a trade with them opens
+-- (Trade.lua's autoFillForPartner).
+function Settings.GetTradeQueueAutoFillEnabled()
+    local enabled = FL.DB and FL.DB.settings and FL.DB.settings.bags and FL.DB.settings.bags.tradeQueueAutoFill;
+    if (enabled == nil) then return true; end
+    return enabled;
+end
+
+function Settings.SetTradeQueueAutoFillEnabled(enabled)
+    FL.DB.settings.bags.tradeQueueAutoFill = enabled and true or false;
 end
 
 --------------------------------------------------------------------------
@@ -638,6 +652,7 @@ local PATHS = {
     ["sounds.selfSR"] = { get = Settings.GetSoundSelfSREnabled, set = Settings.SetSoundSelfSREnabled },
     ["sounds.selfSRSound"] = { get = Settings.GetSoundSelfSRKey, set = Settings.SetSoundSelfSRKey },
     ["bags.tradeQueueHighlight"] = { get = Settings.GetBagTradeQueueHighlightEnabled, set = Settings.SetBagTradeQueueHighlightEnabled },
+    ["bags.tradeQueueAutoFill"] = { get = Settings.GetTradeQueueAutoFillEnabled, set = Settings.SetTradeQueueAutoFillEnabled },
     ["raidChat.softresImported"] = { get = Settings.GetRaidChatSoftresImportedEnabled, set = Settings.SetRaidChatSoftresImportedEnabled },
     ["raidChat.softresWhisperReply"] = { get = Settings.GetRaidChatSoftresWhisperReplyEnabled, set = Settings.SetRaidChatSoftresWhisperReplyEnabled },
     ["raidChat.rollCountdown"] = { get = Settings.GetRaidChatRollCountdownEnabled, set = Settings.SetRaidChatRollCountdownEnabled },
