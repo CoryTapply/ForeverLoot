@@ -224,15 +224,19 @@ end
 
 --- Stores `row` in the parked bucket `key` without touching the active
 --- bucket, the digest or the network. A re-award replaces the row with the
---- same itemKey, like LootCouncil.RecordHistory does for the active bucket.
+--- same itemKey, and an earlier award of an already-reassigned item is
+--- dropped - the same rule Data/Store.lua's applyRow uses for the active bucket.
 function Buckets.ApplyRowToBucket(key, row, label)
     local bucket = bucketFor(key);
     bucket.label = bucket.label or label;
     local history = bucket.history;
+    local itemKey, seq = FL.LootCouncil.ItemKeyOf(row);
     for i = #history, 1, -1 do
         local existing = history[i];
         if (existing.id == row.id) then return false; end
-        if (row.itemKey and existing.itemKey == row.itemKey) then
+        local existingKey, existingSeq = FL.LootCouncil.ItemKeyOf(existing);
+        if (itemKey and existingKey == itemKey) then
+            if (existingSeq > seq) then return false; end
             table.remove(history, i);
         end
     end

@@ -260,6 +260,61 @@ local function requireTestData(cmd)
     return false;
 end
 
+--- Known peers' names (Sync/Peers.lua), most recently heard first - the
+--- Debug Log window's Sync With picker.
+function Debug.KnownPeerNames()
+    local names = {};
+    for _, p in ipairs(FL.Sync.Peers.All()) do table.insert(names, p.name); end
+    return names;
+end
+
+--- Starts a full two-way history sync with one named guild member right
+--- now, skipping discovery's own choice of peer (/fl debug syncwith <name>,
+--- and the Debug Log window's Sync With button). Same Session.Open a normal
+--- discovery round calls, just with no secondaries. The name matches a
+--- known peer ignoring case and spaces; an unknown name is still tried,
+--- since they may simply not have said hello yet. Returns true if a
+--- session was asked for.
+---@param name string
+function Debug.SyncWith(name)
+    name = strtrim(name or "");
+    if (name == "") then
+        print("|cff8865ffForeverLoot|r Usage: /fl debug syncwith <name>");
+        return false;
+    end
+
+    local Util = FL.Util;
+    local compact = function(s) return (Util.stripRealm(s):lower():gsub("%s+", "")); end
+    local wanted = compact(name);
+    local peerName;
+    for _, known in ipairs(Debug.KnownPeerNames()) do
+        if (compact(known) == wanted) then peerName = known; break; end
+    end
+
+    if (wanted == compact(Util.UnitName("player"))) then
+        Debug.Warn("TEST", "syncwith: refused · that's you");
+        return false;
+    end
+    if (not FL.Sync.Gate.CanSync()) then
+        local status = FL.Sync.Gate.Status();
+        Debug.Warn("TEST", "syncwith: refused · history sync is off right now (%s)", tostring(status.reason));
+        return false;
+    end
+    local domainId = FL.Sync.Constants.DOMAIN_HISTORY;
+    if (FL.Sync.Session.HasActiveSession(domainId)) then
+        Debug.Warn("TEST", "syncwith: refused · a history sync is already running, wait for it to finish");
+        return false;
+    end
+
+    local summary = peerName and FL.Sync.Peers.SummaryOf(peerName, domainId);
+    peerName = peerName or Util.stripRealm(name);
+    Debug.Log("TEST", 1, "syncwith: asking %s for a history sync now%s", peerName,
+        summary and (" · they have " .. FL.Sync.HistoryDomain:DescribeVersion(summary) .. ", we have " .. FL.Sync.HistoryDomain:DescribeLocal())
+        or " · haven't heard their history summary yet, trying anyway");
+    FL.Sync.Session.Open(FL.Sync.Domains.Get(domainId), peerName, summary, {});
+    return true;
+end
+
 function Debug.HandleSlash(rest)
     rest = strtrim(rest or "");
     local word, arg = string.match(rest, "^(%S*)%s*(.-)$");
@@ -340,11 +395,13 @@ function Debug.HandleSlash(rest)
         local scope = (arg:upper() == "RAID") and "RAID" or "GUILD";
         Debug.Log("TEST", 1, "forcehello: asking %s now", (scope == "RAID") and "the group (council)" or "the guild (history)");
         FL.Sync.Coordinator.ForceHello(scope);
+    elseif (word == "syncwith") then
+        Debug.SyncWith(arg);
     else
         print("|cff8865ffForeverLoot|r /fl debug commands (/fl debug alone opens the Debug Log window):");
         print("  on | off | level 1|2|3 | cat <CAT> on|off | log | clear");
         print("  testdata on|off | gen <n> [old] | purgetest | wipehistory confirm | droplocal <n> [real]");
-        print("  forcedelete <id> | keyitem add <itemID> | forcehello [raid]");
+        print("  forcedelete <id> | keyitem add <itemID> | forcehello [raid] | syncwith <name>");
         print("  (gen, droplocal, forcedelete and keyitem need testdata on)");
         print("  guilddirect on|off | probe <name|PARTY> <n> <perSec> [main|s1|s2|s3|rot] [prio] [bytes]");
     end

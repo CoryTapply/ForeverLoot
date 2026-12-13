@@ -1948,3 +1948,13 @@ history.
   ignored.
 - Rows from other guilds that reached a history before this are left in
   place.
+
+## MAX_RESPONSES 5 -> 40
+
+- The spec capped a row at 5 responses, but `LootCouncil.RecordHistory`
+  saves every responder who chose the top response, topped up to 5, plus
+  the winner. Any item where 6+ people chose the top response made a row
+  every peer rejected (`tooManyResponses`), by LIVE_ROW and by sync, so
+  history stayed different forever.
+- The cap is now 40, a raid's size. No proto bump: older clients keep
+  rejecting those rows, exactly as before, until they update.

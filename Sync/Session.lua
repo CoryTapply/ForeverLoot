@@ -1877,14 +1877,14 @@ local function onRowsOrMarks(msgType, body, senderName, bytes)
     end
 
     local result = session.domain:ApplyEntries(msgType, body, senderName);
-    local total = (result.added or 0) + (result.dup or 0) + (result.tombstoned or 0) + (result.expired or 0) + (result.rejected or 0) + (result.invalid or 0);
+    local total = (result.added or 0) + (result.dup or 0) + (result.tombstoned or 0) + (result.expired or 0) + (result.rejected or 0) + (result.invalid or 0) + (result.superseded or 0);
     notePeerRecv(Util.stripRealm(senderName), result.added or 0, total - (result.added or 0));
 
     if (msgType == MSG.ROWS) then
         session.recv = session.recv + total;
         session.recvAdded = (session.recvAdded or 0) + (result.added or 0);
-        FL.Sync.Debug.Log("SESS", 2, "%s: got batch %d · %d rows: %d new, %d already had, %d rejected",
-            label(session), batchNum, total, result.added, result.dup, (result.rejected or 0) + (result.invalid or 0) + (result.expired or 0));
+        FL.Sync.Debug.Log("SESS", 2, "%s: got batch %d · %d rows: %d new, %d already had, %d already reassigned, %d rejected",
+            label(session), batchNum, total, result.added, result.dup, result.superseded or 0, (result.rejected or 0) + (result.invalid or 0) + (result.expired or 0));
     else
         session.marksRecv = session.marksRecv + total;
         session.marksAdded = (session.marksAdded or 0) + (result.added or 0) + (result.tombstoned or 0); -- pins + deletes that changed something

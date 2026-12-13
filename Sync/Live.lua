@@ -58,7 +58,7 @@ local function markWord(msgType)
 end
 
 -- Store.Apply outcomes as log words.
-local RESULT_WORDS = { added = "added", dup = "already had it", tombstoned = "deleted" };
+local RESULT_WORDS = { added = "added", dup = "already had it", tombstoned = "deleted", superseded = "already reassigned since" };
 local function resultWord(result)
     return RESULT_WORDS[result] or tostring(result);
 end
@@ -140,10 +140,9 @@ end
 --- don't re-broadcast.
 ---@param row table the full keyed history row (spec section 3.1)
 ---@param source string "local" | "live" | "test"
----@param replacedRow table|nil a same-item row this one replaces (reassignment), for the history UI's incremental index update
-function Live.Award(row, source, replacedRow)
+function Live.Award(row, source)
     source = source or "local";
-    local entry = { kind = "R", id = row.id, row = row, replacedRow = replacedRow };
+    local entry = { kind = "R", id = row.id, row = row };
     local applied = FL.Sync.Store.Apply(entry, source);
 
     if (applied and not row.itemLink) then

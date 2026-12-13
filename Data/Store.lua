@@ -15,7 +15,8 @@ and owns NEW dict-by-id tables, FL.DB.lootCouncil.tombstones and .pins, for
 the two kinds that have no existing storage at all.
 
 Entry shapes passed to Store.Apply:
-  { kind = "R", id, row, replacedRow? }        -- row is the full keyed history row
+  { kind = "R", id, row }                       -- row is the full keyed history row;
+                                                -- applyRow sets entry.replacedRow on a reassignment
   { kind = "D", id, rowTime, at, by }           -- tombstone
   { kind = "P", id, rowTime, at, by }           -- pin
 ]]
@@ -75,6 +76,34 @@ local function applyRow(entry, source)
         return false, "expired";
     end
 
+    -- One row per awarded item: a reassignment's row (higher awardSeq)
+    -- replaces the earlier recipient's row, and an earlier row arriving after
+    -- its replacement is refused. Decided here, from the id alone, so a local
+    -- award, a LIVE_ROW and a synced row all land on the same answer in any
+    -- arrival order - otherwise a peer that missed the reassignment hands
+    -- the old row back by sync, or a LIVE_ROW that beats the council award
+    -- message skips the replacement entirely, and both rows stick around.
+    local itemKey, awardSeq = FL.LootCouncil.ItemKeyOf(row);
+    local replacedRow;
+    if (itemKey) then
+        local existingId = FL.LootCouncil.HistoryItemIndex[itemKey];
+        local existingIndex = existingId and FL.LootCouncil.HistoryIndex[existingId];
+        local existing = existingIndex and FL.LootCouncil.History[existingIndex];
+        if (existing) then
+            local _, existingSeq = FL.LootCouncil.ItemKeyOf(existing);
+            if (existingSeq and existingSeq > awardSeq) then
+                logApply("R", id, source, "superseded", "replaced by " .. existingId);
+                return false, "superseded";
+            end
+            replacedRow = FL.LootCouncil.RemoveHistoryEntry(existingId);
+            if (replacedRow) then
+                FL.Sync.Digest.Remove("R", replacedRow.id, replacedRow.awardedAt);
+                FL.Sync.Debug.Log("STORE", 1, "reassigned %s · row %s replaces %s",
+                    tostring(row.itemLink or itemKey), id, replacedRow.id);
+            end
+        end
+    end
+
     if (row.itemString == nil) then
         row.itemString = itemStringFromLink(row.itemLink);
         if (row.itemString == nil) then
@@ -84,14 +113,7 @@ local function applyRow(entry, source)
 
     FL.LootCouncil.AddHistoryEntry(row);
     FL.Sync.Digest.Add("R", id, row.awardedAt);
-    -- A same-item reassignment (LootCouncil.RecordHistory) already removed
-    -- the superseded row from FL.LootCouncil.History itself before calling
-    -- Live.Award/Store.Apply - but never told Digest, which would otherwise
-    -- keep hashing an id no client's storage has anymore, a permanent
-    -- mismatch against any peer that only ever saw the final award.
-    if (entry.replacedRow) then
-        FL.Sync.Digest.Remove("R", entry.replacedRow.id, entry.replacedRow.awardedAt);
-    end
+    entry.replacedRow = replacedRow; -- the history UI drops this one from its own indexes
 
     logApply("R", id, source, "added");
     Store.callbacks:Fire("EntryApplied", entry, source, "added");

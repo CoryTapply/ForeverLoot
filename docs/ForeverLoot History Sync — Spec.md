@@ -67,7 +67,7 @@ The local SavedVariables row keeps its current keyed shape, so existing UI code 
 | `itemLink` | `[Forsaken Greataxe]` (the full link string) | item link |
 | `itemSession` | `1` | integer |
 | `sessionId` | `4` | integer |
-| `responses` | up to 5 entries, keyed by player name | table |
+| `responses` | up to 40 entries, keyed by player name (everyone who chose the top response, topped up to 5, plus the winner) | table |
 | `responses[name].class` | `PALADIN` | class token |
 | `responses[name].note` | `Small upgrade, would use for pvp mostly` | free text |
 | `responses[name].response` | `{color="e6c229", kind="pvp", label="PvP"}` | table |
@@ -236,7 +236,7 @@ The decoder rejects **individual rows**, not whole batches, when any of these ch
 
 - The header's `PROTO_VERSION` is unknown. This check drops the whole message.
 - A field has the wrong type, or a player or response-type index is out of range for the batch dictionaries.
-- There are more than 5 responses, or a note is longer than the cap.
+- There are more than `MAX_RESPONSES` (40) responses, or a note is longer than the cap.
 - `awardedAt > GetServerTime() + 86400`, or `awardedAt < cutoff` when the id is not pinned locally.
 - The item string does not match `^%d+[%d:%-]*$`.
 
@@ -761,7 +761,7 @@ All tunables live in `Sync/Constants.lua`. Values marked "guild-wide" must match
 | `RETENTION_MONTHS` | 4 | Yes | Window length (section 10) |
 | `PREFIX_MAIN` | `FLoot` | Yes | Live and control messages |
 | `PREFIX_SYNC` | `FLootS1`, `FLootS2`, `FLootS3` | Yes | Bulk `ROWS` and `MARKS` |
-| `MAX_RESPONSES` | 5 | Yes | Validation cap |
+| `MAX_RESPONSES` | 40 | Yes | Validation cap (a raid's size) |
 | `NOTE_MAX_LEN` | 120 | Yes | Validation cap and UI limit |
 | `LOGIN_DELAY` | 20 s ± 10 s | No | Delay before the first `HELLO` |
 | `PERIODIC_INTERVAL` | 12 min ± 3 min | No | Periodic check |

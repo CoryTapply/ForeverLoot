@@ -6,7 +6,8 @@ tester can Ctrl+C it and paste it back into Claude Code.
 A toolbar above the log runs the common /fl debug commands as buttons, in
 three rows:
   LOGGING    Debug on/off, level, category mute list, Clear
-  SYNC       Sync History, Sync Loot Council Session (forcehello), Probe
+  SYNC       Sync History, Sync With (one named peer), Sync Loot Council
+             Session (forcehello), Probe
   TEST DATA  test-data mode, Generate, Drop Test Rows, Purge, Wipe History
 Each button calls the same Sync/Debug.lua / Data/Store.lua function its
 slash command does. Generate, Drop, Wipe and Probe open a Skin.ConfirmPopup
@@ -492,6 +493,75 @@ local function showProbePopup()
     popup.check();
 end
 
+-- Sync with one peer -------------------------------------------------------
+
+local syncWithPeers = {}; -- the peer dropdown's options, refilled each time the popup opens
+
+local function showSyncWithPopup()
+    local popup = popups.syncWith;
+    local p = Sizes.popup;
+    local inner = p.width - p.padding * 2;
+
+    if (not popup) then
+        popup = newPopup("Sync History With...");
+        local dialog = popup.dialog;
+
+        dialog.peerLabel = fieldLabel(dialog, "Known peers");
+        dialog.peerDropdown = Skin.Dropdown(dialog, {
+            width = inner, height = p.inputHeight, xOffset = -2, options = syncWithPeers,
+            -- nameBox is created just below; the dropdown may paint before it exists.
+            getValue = function() return dialog.nameBox and strtrim(dialog.nameBox:GetText() or "") or ""; end,
+            onSelect = function(v) dialog.nameBox:SetText(v); end,
+        });
+
+        dialog.nameLabel = fieldLabel(dialog, "Player name");
+        dialog.nameBox = inputBox(dialog, inner, false);
+
+        dialog.note = noteText(dialog);
+        dialog.note:SetText("Starts a full two-way history sync with this one guild member now, instead of "
+            .. "whichever peer sync would pick. They need ForeverLoot and history sync turned on. "
+            .. "Same as /fl debug syncwith <name>.");
+
+        local function check()
+            popup:SetConfirmEnabled(strtrim(dialog.nameBox:GetText() or "") ~= "");
+            dialog.peerDropdown.Refresh();
+        end
+        dialog.nameBox:HookScript("OnTextChanged", check);
+        popup.check = check;
+        popups.syncWith = popup;
+    end
+
+    wipe(syncWithPeers);
+    local names = D().KnownPeerNames();
+    for _, name in ipairs(names) do
+        table.insert(syncWithPeers, { value = name, label = name });
+    end
+    if (#names == 0) then
+        table.insert(syncWithPeers, { value = "", label = "None heard yet - try Sync History first" });
+    end
+
+    local dialog = popup.dialog;
+    dialog.nameBox:SetText(names[1] or "");
+    dialog.peerDropdown.Refresh();
+
+    popup:SetButtons("Cancel", "Start Sync", function()
+        D().SyncWith(dialog.nameBox:GetText());
+    end);
+    popup:Show(function(dlg, y)
+        place(dlg.peerLabel, dlg, p.padding, y);
+        y = y - dlg.peerLabel:GetStringHeight() - p.fieldLabelGap;
+        place(dlg.peerDropdown.button, dlg, p.padding, y);
+        y = y - p.inputHeight - p.rowGap;
+        place(dlg.nameLabel, dlg, p.padding, y);
+        y = y - dlg.nameLabel:GetStringHeight() - p.fieldLabelGap;
+        place(dlg.nameBox, dlg, p.padding, y);
+        y = y - p.inputHeight - p.rowGap;
+        place(dlg.note, dlg, p.padding, y);
+        return y - dlg.note:GetStringHeight() - p.sectionGap;
+    end);
+    popup.check();
+end
+
 --------------------------------------------------------------------------
 -- Toolbar
 --------------------------------------------------------------------------
@@ -586,6 +656,10 @@ local function createToolbar(titleBar)
     end, { "Sync Loot Council Session", "Asks your raid or party for the current council session right now. "
         .. "Same as /fl debug forcehello raid." });
 
+    controls.syncWith = makeButton(toolbar, "Sync With...", "default", showSyncWithPopup,
+        { "Sync History With...", "Starts a history sync with one guild member you pick, right now. "
+        .. "Same as /fl debug syncwith <name>." });
+
     controls.probe = makeButton(toolbar, "Network Probe...", "default", showProbePopup,
         { "Network Probe", "Measures message loss and round-trip time to a player or channel." });
 
@@ -619,7 +693,7 @@ local function createToolbar(titleBar)
     layoutRow(toolbar, rowLabel(toolbar, "LOGGING"),
         { controls.enabled, controls.level, controls.categories.button, controls.clear }, rowY(1));
     layoutRow(toolbar, rowLabel(toolbar, "SYNC"),
-        { controls.syncHistory, controls.syncCouncil, controls.probe }, rowY(2));
+        { controls.syncHistory, controls.syncWith, controls.syncCouncil, controls.probe }, rowY(2));
     layoutRow(toolbar, rowLabel(toolbar, "TEST DATA"),
         { controls.testData, controls.generate, controls.drop, controls.purge, controls.wipe }, rowY(3));
 

@@ -30,7 +30,11 @@ Constants.PROTO_VERSION          = 3;          -- guild-wide: wire format versio
 Constants.RETENTION_MONTHS       = 4;          -- guild-wide: window length (spec section 10)
 Constants.PREFIX_MAIN            = "FLoot";    -- guild-wide: live + control messages
 Constants.PREFIX_SYNC            = { "FLootS1", "FLootS2", "FLootS3" }; -- guild-wide: bulk ROWS/MARKS
-Constants.MAX_RESPONSES          = 5;          -- guild-wide: validation cap
+-- 40, the most players a raid can hold: LootCouncil.RecordHistory saves
+-- every responder who picked the top response, topped up to 5, plus the
+-- winner - so a popular item's row can have well over 5. A cap of 5 made
+-- every peer reject those rows by LIVE_ROW and by sync, forever.
+Constants.MAX_RESPONSES          = 40;         -- guild-wide: validation cap
 Constants.NOTE_MAX_LEN           = 120;        -- guild-wide: validation cap and UI limit
 
 -- "base ± jitter" values are kept as { base, jitter } tables (not a single

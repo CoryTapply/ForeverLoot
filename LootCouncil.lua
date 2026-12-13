@@ -1146,16 +1146,70 @@ LootCouncil.CommActions.vote = applyVote;
 --- LootCouncil.History that doesn't go through AddHistoryEntry/
 --- RemoveHistoryEntry below (e.g. a future prune/archival pass that trims old
 --- rows directly) so the indexes can't silently drift out of sync with it.
+---
+--- Also collapses any item that has more than one award row down to its
+--- latest (highest awardSeq) one - rows left behind by builds that let a
+--- reassignment's superseded row come back through sync or a LIVE_ROW (see
+--- Data/Store.lua's applyRow). Runs before Retention.Init's Digest.Rebuild,
+--- so the dropped rows never reach the digest.
 function LootCouncil.RebuildHistoryIndex()
     local history = LootCouncil.History or {};
     wipe(LootCouncil.HistoryIndex);
     wipe(LootCouncil.HistoryItemIndex);
-    for i, entry in ipairs(history) do
-        LootCouncil.HistoryIndex[entry.id] = i;
-        if (entry.itemKey) then
-            LootCouncil.HistoryItemIndex[entry.itemKey] = entry.id;
+
+    local latest = {}; -- itemKey -> { id, seq }
+    for _, entry in ipairs(history) do
+        local itemKey, seq = LootCouncil.ItemKeyOf(entry);
+        if (itemKey) then
+            local best = latest[itemKey];
+            if (not best or seq > best.seq) then
+                latest[itemKey] = { id = entry.id, seq = seq };
+            end
         end
     end
+
+    -- Compacted in place: LootCouncil.History is FL.DB.lootCouncil.history
+    -- itself, so it has to stay the same table.
+    local write, dropped = 0, 0;
+    for read = 1, #history do
+        local entry = history[read];
+        local itemKey = LootCouncil.ItemKeyOf(entry);
+        if (itemKey and latest[itemKey].id ~= entry.id) then
+            dropped = dropped + 1;
+        else
+            write = write + 1;
+            history[write] = entry;
+            LootCouncil.HistoryIndex[entry.id] = write;
+            if (itemKey) then
+                LootCouncil.HistoryItemIndex[itemKey] = entry.id;
+            end
+        end
+    end
+    for i = #history, write + 1, -1 do
+        history[i] = nil;
+    end
+
+    if (dropped > 0) then
+        FL.Sync.Debug.Log("STORE", 1, "removed %d history row%s · replaced by a later reassignment of the same item",
+            dropped, dropped == 1 and "" or "s");
+    end
+end
+
+--- `itemKey, awardSeq` for a council award row, or nil for anything else
+--- (manual "Add Entry" rows, test rows, rows with no session). A council
+--- award's id is always `<itemKey>-<awardSeq>`, where itemKey is
+--- "initiator-sessionId-itemSession" (see RecordHistory), so this works on
+--- rows that arrived by LIVE_ROW or sync too, which never carry itemKey on
+--- the wire. Requiring the row's own sessionId/itemSession in the id keeps
+--- "manual-<time>-<itemID>-<n>" ids from being mistaken for one.
+function LootCouncil.ItemKeyOf(row)
+    local id = row and row.id;
+    if (type(id) ~= "string") then return nil; end
+    local sessionId, itemSession = tonumber(row.sessionId), tonumber(row.itemSession);
+    if (not sessionId or not itemSession or sessionId <= 0 or itemSession <= 0) then return nil; end
+    local itemKey, seq = id:match(("^(.+%%-%d%%-%d)%%-(%%d+)$"):format(sessionId, itemSession));
+    if (not itemKey) then return nil; end
+    return itemKey, tonumber(seq);
 end
 
 --- Appends `entry` to LootCouncil.History and keeps HistoryIndex/
@@ -1165,8 +1219,9 @@ function LootCouncil.AddHistoryEntry(entry)
     local history = LootCouncil.History;
     table.insert(history, entry);
     LootCouncil.HistoryIndex[entry.id] = #history;
-    if (entry.itemKey) then
-        LootCouncil.HistoryItemIndex[entry.itemKey] = entry.id;
+    local itemKey = LootCouncil.ItemKeyOf(entry);
+    if (itemKey) then
+        LootCouncil.HistoryItemIndex[itemKey] = entry.id;
     end
 end
 
@@ -1190,8 +1245,9 @@ function LootCouncil.RemoveHistoryEntry(id)
     end
     history[lastIndex] = nil;
     LootCouncil.HistoryIndex[id] = nil;
-    if (removed.itemKey and LootCouncil.HistoryItemIndex[removed.itemKey] == id) then
-        LootCouncil.HistoryItemIndex[removed.itemKey] = nil;
+    local itemKey = LootCouncil.ItemKeyOf(removed);
+    if (itemKey and LootCouncil.HistoryItemIndex[itemKey] == id) then
+        LootCouncil.HistoryItemIndex[itemKey] = nil;
     end
     return removed;
 end
@@ -1199,10 +1255,10 @@ end
 --- Appends an award to the persistent history log (FL.DB.lootCouncil.history),
 --- keyed by "initiatorFqn-sessionId-itemSession-awardSeq" so processing the
 --- same award broadcast twice can't create a duplicate entry. A re-award
---- (awardSeq > 1) first deletes any existing row(s) sharing this item's
---- "initiatorFqn-sessionId-itemSession-" prefix, so reassigning an item
---- always leaves exactly one history row for it - the current recipient's -
---- rather than accumulating one stale row per past recipient. Called by BOTH
+--- (awardSeq > 1) replaces the row sharing this item's
+--- "initiatorFqn-sessionId-itemSession-" prefix - Data/Store.lua's applyRow
+--- does that for every write path, so reassigning an item always leaves
+--- exactly one history row for it, the current recipient's. Called by BOTH
 --- AwardItem (the leader's own optimistic path) and applyAward (every other
 --- client's only path) - see docs/LOOT_COUNCIL_PLAN.md §1: "every client
 --- appends to it... not just the leader," so the log survives the leader
@@ -1237,30 +1293,15 @@ function LootCouncil.RecordHistory(Session, itemSession, playerName, awardedBy, 
     local id = ("%s-%d-%d-%d"):format(initiatorKey, Session.id, itemSession, awardSeq);
     if (LootCouncil.HistoryIndex[id]) then return; end -- this exact award already recorded
 
-    -- A re-award (awardSeq > 1) replaces this item's history row rather than
-    -- appending alongside it - without this, reassigning an item left a
-    -- stale row crediting the previous recipient sitting next to the new
-    -- one. itemKey identifies this item within this session's leader's log
-    -- (everything about `id` except awardSeq) - at most one history row ever
-    -- exists per itemKey, so HistoryItemIndex points straight at the exact
-    -- row to replace instead of scanning for an id-prefix match.
+    -- itemKey: this item within this session's leader's log (everything
+    -- about `id` except awardSeq). Stored on the row for the parked-bucket
+    -- path below; the active history works it out from the id instead
+    -- (LootCouncil.ItemKeyOf), since synced rows never carry it.
     local itemKey = ("%s-%d-%d"):format(initiatorKey, Session.id, itemSession);
     -- A session led by another guild's raid leader: the award goes to that
     -- guild's parked history bucket (Data/Buckets.lua) instead, never into
     -- ours and never onto the network - see the end of this function.
     local foreignKey = FL.Sync.Buckets.ForeignKeyForSession(Session);
-    -- Session-internal reassignment, not a user-facing delete: every client
-    -- derives the exact same replacement deterministically from its own copy
-    -- of the session state, so this stays a direct local removal rather than
-    -- a tombstoned Store delete (which is reserved for the officer-gated
-    -- History UI action - see Sync/Live.lua). The removed row is still
-    -- threaded through to Live.Award below purely so the history UI can
-    -- incrementally drop it from its own indexes, same as before.
-    local oldId = LootCouncil.HistoryItemIndex[itemKey];
-    local replacedEntry;
-    if (oldId and not foreignKey) then
-        replacedEntry = LootCouncil.RemoveHistoryEntry(oldId);
-    end
 
     -- Ids aren't stable between sessions (Core/Responses.lua), so history
     -- never stores a response id - only an immutable {label,color,kind}
@@ -1352,10 +1393,9 @@ function LootCouncil.RecordHistory(Session, itemSession, playerName, awardedBy, 
     -- this row as LIVE_ROW to the whole guild, but only when source=="local"
     -- - i.e. only on the one client that actually originated it, not on
     -- every raid member applying the "live"-sourced copy below - see
-    -- Sync/Live.lua's header comment. replacedEntry rides along purely so
-    -- the UI's EntryApplied handler can incrementally drop the superseded
-    -- row too, on a reassignment.
-    FL.Sync.Live.Award(newEntry, source, replacedEntry);
+    -- Sync/Live.lua's header comment. On a reassignment, Store's applyRow
+    -- replaces the earlier recipient's row itself.
+    FL.Sync.Live.Award(newEntry, source);
 end
 
 --- Whether the local player may award items in the current session: gated

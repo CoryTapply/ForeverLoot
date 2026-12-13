@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.10
+
+### Loot council
+
+- Fixed some loot history not syncing between guild members, and reassigned items sometimes showing up twice in history.
+
 ## 1.0.9
 
 ### Loot rolls

@@ -188,7 +188,7 @@ end
 --- docs/sync-deviations.md "Phase 6 review".
 function HistoryDomain:ApplyEntries(msgType, decoded, sender)
     local Codec = FL.Sync.Codec;
-    local result = { added = 0, dup = 0, tombstoned = 0, expired = 0, rejected = 0, invalid = 0 };
+    local result = { added = 0, dup = 0, tombstoned = 0, expired = 0, rejected = 0, invalid = 0, superseded = 0 };
 
     local function record(outcome)
         result[outcome] = (result[outcome] or 0) + 1;
