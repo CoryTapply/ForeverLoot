@@ -7,6 +7,7 @@
 - When a player with items waiting in the Trade Queue opens a trade with you, or you open one with them, ForeverLoot puts their items into the trade window for you. You still click **Trade** yourself. Turn it off with **Add Trade Queue items when a trade opens** on the General settings page.
 - Cancelling a trade now puts its items back to waiting in the Trade Queue window, instead of leaving them stuck on "Trading…" until you reload.
 - Trading two copies of the same item to the same player in one trade now removes both from the Trade Queue.
+- Items you award to yourself, from a roll-off or the loot council, no longer go into the Trade Queue.
 
 ### Loot council
 

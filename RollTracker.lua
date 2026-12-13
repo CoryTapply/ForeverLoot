@@ -527,19 +527,24 @@ end
 -- Builds this award's trade-queue entry (via the existing Trade.QueueAdd) and
 -- its corresponding winners-list entry, shared by both AwardItem and
 -- ReassignItem so the two stay in lockstep with each other's field shape.
+-- An award to the initiator themselves gets no queue entry (queueEntry is
+-- nil) - they already hold the item, so there's nothing to trade.
 local function buildWinnerAndQueueEntry(RollOff, playerName, rollData)
-    local queueEntry = {
-        itemLink = RollOff.item,
-        itemIcon = RollOff.itemIcon,
-        itemID = RollOff.itemID,
-        winner = playerName,
-        rollOffId = RollOff.id,
-        rollSessionId = RollOff.id,
-        rollAmount = rollData and rollData.amount,
-        classification = rollData and rollData.classification,
-        winnerClass = rollData and rollData.class,
-    };
-    FL.Trade.QueueAdd(queueEntry); -- assigns queueEntry.id
+    local queueEntry;
+    if (not FL.Trade.IsSelf(playerName)) then
+        queueEntry = {
+            itemLink = RollOff.item,
+            itemIcon = RollOff.itemIcon,
+            itemID = RollOff.itemID,
+            winner = playerName,
+            rollOffId = RollOff.id,
+            rollSessionId = RollOff.id,
+            rollAmount = rollData and rollData.amount,
+            classification = rollData and rollData.classification,
+            winnerClass = rollData and rollData.class,
+        };
+        FL.Trade.QueueAdd(queueEntry); -- assigns queueEntry.id
+    end
 
     local winnerEntry = {
         rollId = rollData and rollData.arrivalIndex,
@@ -548,13 +553,17 @@ local function buildWinnerAndQueueEntry(RollOff, playerName, rollData)
         amount = rollData and rollData.amount,
         classification = rollData and rollData.classification,
         isSR = rollData and rollData.isSR,
-        queueEntryId = queueEntry.id,
+        queueEntryId = queueEntry and queueEntry.id,
     };
 
     return winnerEntry, queueEntry;
 end
 
 local function attemptAutoTrade(RollOff, playerName, queueEntry)
+    if (not queueEntry) then
+        return; -- awarded to ourselves, nothing to trade
+    end
+
     FL.Trade.AttemptTradeForQueueEntry(queueEntry, function(success, reason)
         if (success) then
             return;

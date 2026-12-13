@@ -121,6 +121,16 @@ local function queueChanged()
     end
 end
 
+--- True when `playerName` is the local player - an award to yourself needs
+--- no trade, so award paths skip queueing it. Loose match, same as
+--- AttemptTrade's partner check, since Forever names can show up as either
+--- the full or half form.
+---@param playerName string
+---@return boolean
+function Trade.IsSelf(playerName)
+    return Util.namesMatch(playerName, Util.UnitName("player"), true);
+end
+
 function Trade.QueueAdd(entry)
     if (not entry.id) then
         nextEntryId = nextEntryId + 1;

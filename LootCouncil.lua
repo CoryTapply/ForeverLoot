@@ -1466,23 +1466,28 @@ function LootCouncil.AwardItem(itemSession, playerName)
     local councilAwardId = Session.id * 10000 + itemSession; -- reuses Trade's existing
                                                                -- rollOffId-scoped dedupe unmodified
     FL.Trade.QueueRemoveByRollOff(councilAwardId);
-    local queueEntry = {
-        itemLink = item.itemLink, itemIcon = item.itemIcon, itemID = item.itemID,
-        winner = playerName, rollOffId = councilAwardId, rollAmount = nil,
-        classification = candidate and FL.Awards.ResponseLabel(candidate.response),
-        winnerClass = candidate and candidate.class,
-    };
-    FL.Trade.QueueAdd(queueEntry);
+    -- Awarding to ourselves needs no trade - we already hold the item. The
+    -- removal above still runs so a re-award to ourselves drops the previous
+    -- winner's pending entry.
+    if (not FL.Trade.IsSelf(playerName)) then
+        local queueEntry = {
+            itemLink = item.itemLink, itemIcon = item.itemIcon, itemID = item.itemID,
+            winner = playerName, rollOffId = councilAwardId, rollAmount = nil,
+            classification = candidate and FL.Awards.ResponseLabel(candidate.response),
+            winnerClass = candidate and candidate.class,
+        };
+        FL.Trade.QueueAdd(queueEntry);
 
-    FL.Trade.AttemptTradeForQueueEntry(queueEntry, function(success, reason)
-        if (success) then
-            return;
-        end
-        lcLog(1, "couldn't start the trade with %s · %s, added to the trade queue", playerName, tostring(reason));
-        if (FL.UI.TradeQueueWindow and FL.UI.TradeQueueWindow.Show) then
-            FL.UI.TradeQueueWindow.Show();
-        end
-    end);
+        FL.Trade.AttemptTradeForQueueEntry(queueEntry, function(success, reason)
+            if (success) then
+                return;
+            end
+            lcLog(1, "couldn't start the trade with %s · %s, added to the trade queue", playerName, tostring(reason));
+            if (FL.UI.TradeQueueWindow and FL.UI.TradeQueueWindow.Show) then
+                FL.UI.TradeQueueWindow.Show();
+            end
+        end);
+    end
 
     local awardChannel = Util.GroupChatChannel();
     if (awardChannel and FL.Settings.GetRaidChatLootCouncilAwardEnabled()) then
