@@ -13,6 +13,7 @@
 
 - Hover the large item icon at the top of the loot council window to see the selected item's tooltip.
 - Fixed some loot history not syncing between guild members, and reassigned items sometimes showing up twice in history.
+- Fixed druids showing up with white names in the loot history window. Druid history synced from other players lost its class, so the name had no class color.
 
 ## 1.0.9
 

@@ -209,6 +209,15 @@ local function rebuildIndexes()
         table.insert(itemBucket.entries, entry);
     end
 
+    -- Rows stored before the codec could map DRUID (or synced from a peer that
+    -- didn't know a class) carry no awardedToClass; fall back to the guild
+    -- roster's class so the name still gets its class color. Display only.
+    for name, playerBucket in pairs(indexByPlayer) do
+        if (not playerBucket.class) then
+            playerBucket.class = FL.Sync.Permissions.ClassOf(name);
+        end
+    end
+
     dayKeysSorted = {};
     for k in pairs(indexByDay) do table.insert(dayKeysSorted, k); end
     table.sort(dayKeysSorted, function(a, b) return a > b; end);
@@ -308,7 +317,10 @@ local function insertEntryIntoIndexes(entry)
 
     local playerBucket = indexByPlayer[entry.awardedTo];
     if (not playerBucket) then
-        playerBucket = { class = entry.awardedToClass, entries = {} };
+        playerBucket = {
+            class = entry.awardedToClass or FL.Sync.Permissions.ClassOf(entry.awardedTo),
+            entries = {},
+        };
         indexByPlayer[entry.awardedTo] = playerBucket;
         table.insert(playerNamesSorted, entry.awardedTo);
         table.sort(playerNamesSorted, function(a, b) return a:lower() < b:lower(); end);

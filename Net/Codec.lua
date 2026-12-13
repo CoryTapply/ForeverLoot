@@ -45,8 +45,14 @@ local LibDeflate = LibStub("LibDeflate");
 local classIdByToken = {};
 local classTokenById = {};
 
+-- GetClassInfo takes a class *id*, not a 1..GetNumClasses() index. Classic
+-- Era's ids have gaps (no 6/Death Knight, no 10/Monk) and Druid is 11, while
+-- GetNumClasses() returns 9 - so looping 1..n silently dropped DRUID and
+-- every synced druid row decoded with no class. Scan a safe id range instead.
+local MAX_CLASS_ID_SCAN = 20;
+
 local function buildClassMap()
-    local n = GetNumClasses and GetNumClasses() or 0;
+    local n = math.max(GetNumClasses and GetNumClasses() or 0, MAX_CLASS_ID_SCAN);
     for i = 1, n do
         local _, classFile, classId = GetClassInfo(i);
         if (classFile and classId) then
