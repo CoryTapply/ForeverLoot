@@ -577,3 +577,14 @@ function Util.RGBToHex(r, g, b)
         math.floor(math.min(1, math.max(0, g)) * 255 + 0.5),
         math.floor(math.min(1, math.max(0, b)) * 255 + 0.5));
 end
+
+-- Highest bag index of the player's own carried bags: the backpack (0), the
+-- four bag slots (1-4) and, on clients that have one (WoW Forever), the
+-- reagent bag slot (Enum.BagIndex.ReagentBag, 5). Bank and keyring are
+-- excluded. Every "scan my bags" loop goes `for bag = 0, Util.LastBagIndex()`.
+function Util.LastBagIndex()
+    local reagentBag = Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag;
+    if (reagentBag) then return reagentBag; end
+
+    return (NUM_BAG_SLOTS or 4) + (NUM_REAGENTBAG_SLOTS or 0);
+end

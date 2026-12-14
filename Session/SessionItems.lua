@@ -207,7 +207,7 @@ function SessionItems.ScanBagsForTradeable()
         return found;
     end
 
-    for bag = 0, 4 do
+    for bag = 0, FL.Util.LastBagIndex() do
         local numSlots = C_Container.GetContainerNumSlots(bag) or 0;
         for slot = 1, numSlots do
             if (SessionItems.IsBagSlotTradeable(bag, slot)) then

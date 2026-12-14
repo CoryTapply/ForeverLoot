@@ -14,9 +14,12 @@ semi-protected client behavior and that's a known-working reference:
   trade", regardless of them being a player. Goes through the wrapper (not a
   bare UnitName call) since Forever's UnitName returns first/last name as two
   separate values that need combining - see Core/Util.lua.
-- Items are placed with UseContainerItem(bag, slot) while the trade window
-  is open (WoW auto-routes a "used" item into the next free trade slot) -
-  NOT PickupContainerItem + a cursor drop.
+- A single item is placed with UseContainerItem(bag, slot) while the trade
+  window is open (WoW auto-routes a "used" item into the next free trade
+  slot). Auto-fill places a whole batch in one frame instead, so each item
+  goes to an explicit trade slot (PickupContainerItem + ClickTradeButton);
+  several same-frame UseContainerItem calls could all target the same
+  "next free" slot before the server confirms the first.
 - An item can "bounce" back out of the trade slot right after being added;
   a single ITEM_UNLOCKED-triggered re-attempt within Gargul's own 0.5s
   bounce window covers that.
@@ -52,15 +55,17 @@ local activeSession = { partner = nil, placedEntries = {} };
 -- Skips locked slots: an item already sitting in the trade window stays in
 -- its bag slot but locked, and "using" it again wouldn't add a second copy.
 -- The second return says whether a locked copy was seen, for a clearer
--- failure reason.
-local function findItemInBags(itemID)
+-- failure reason. `claimed` (optional, keyed "bag:slot") skips slots an
+-- in-flight batch fill has already picked but the client may not show as
+-- locked yet.
+local function findItemInBags(itemID, claimed)
     local sawLocked = false;
-    for bag = 0, 4 do
+    for bag = 0, FL.Util.LastBagIndex() do
         local numSlots = C_Container.GetContainerNumSlots(bag) or 0;
         for slot = 1, numSlots do
             local info = C_Container.GetContainerItemInfo(bag, slot);
             if (info and info.itemID == itemID) then
-                if (not info.isLocked) then
+                if (not info.isLocked and not (claimed and claimed[bag .. ":" .. slot])) then
                     return bag, slot;
                 end
                 sawLocked = true;
@@ -71,16 +76,6 @@ local function findItemInBags(itemID)
     return nil, sawLocked;
 end
 
-local function freeTradeSlots()
-    local free = 0;
-    for i = 1, MAX_TRADE_SLOTS do
-        if (not GetTradePlayerItemLink(i)) then
-            free = free + 1;
-        end
-    end
-
-    return free;
-end
 
 local function isQueued(entry)
     for _, queued in ipairs(Trade.Queue) do
@@ -263,7 +258,11 @@ end
 ---@param playerName string
 ---@param itemLink string
 ---@param onResult fun(success: boolean, reason: string|nil)
-function Trade.AttemptTrade(playerName, itemLink, onResult)
+---@param placement { bag: number, slot: number, tradeSlot: number }|nil
+---  autoFillForPartner's pre-picked bag slot and trade slot, so a whole batch
+---  can be placed in the same frame without two items racing for the same
+---  "next free" trade slot (only used while the trade is already open).
+function Trade.AttemptTrade(playerName, itemLink, onResult, placement)
     onResult = onResult or function() end;
 
     local itemID = Util.itemIDFromLink(itemLink);
@@ -272,7 +271,10 @@ function Trade.AttemptTrade(playerName, itemLink, onResult)
     -- silently discard `slot` - a multi-return call used as an `and`/`or`
     -- operand gets truncated to its first return value in Lua.
     local bag, slot, sawLocked;
-    if (itemID) then
+    local tradeSlot = placement and placement.tradeSlot;
+    if (placement) then
+        bag, slot = placement.bag, placement.slot;
+    elseif (itemID) then
         local found, second = findItemInBags(itemID);
         if (found) then
             bag, slot = found, second;
@@ -311,7 +313,19 @@ function Trade.AttemptTrade(playerName, itemLink, onResult)
     end
 
     local function placeItem()
-        if (TradeFrame and TradeFrame:IsShown()) then
+        if (not (TradeFrame and TradeFrame:IsShown())) then return; end
+
+        if (tradeSlot) then
+            -- Explicit slot: pick up and drop into that exact trade slot.
+            -- Never touch the cursor if the player is already holding
+            -- something, and never leave our item stuck on it.
+            if (CursorHasItem()) then return; end
+            C_Container.PickupContainerItem(bag, slot);
+            if (CursorHasItem()) then
+                ClickTradeButton(tradeSlot);
+                if (CursorHasItem()) then ClearCursor(); end
+            end
+        else
             C_Container.UseContainerItem(bag, slot);
         end
     end
@@ -372,7 +386,8 @@ end
 ---@param entry table one of Trade.Queue's own entries
 ---@param onResult fun(success: boolean, reason: string|nil)
 ---@param autoFill boolean|nil true when autoFillForPartner is adding it to an already-open trade
-function Trade.AttemptTradeForQueueEntry(entry, onResult, autoFill)
+---@param placement table|nil see Trade.AttemptTrade
+function Trade.AttemptTradeForQueueEntry(entry, onResult, autoFill, placement)
     onResult = onResult or function() end;
 
     Trade.SetEntryState(entry, "busy");
@@ -398,7 +413,7 @@ function Trade.AttemptTradeForQueueEntry(entry, onResult, autoFill)
         end
 
         onResult(success, reason);
-    end);
+    end, placement);
 end
 
 -- Fires whenever a queued item is confirmed actually traded away (not just
@@ -461,12 +476,12 @@ local function onTradeClosed()
 end
 
 -- Whenever a trade opens with someone who has items waiting in the queue,
--- place those items for them - whoever opened the trade. One entry at a time
--- (each attempt waits out its bounce window), stopping when the trade closes,
--- the partner changes or the trade window is full. Entries already "busy"
--- (a Retry that opened this very trade) are left to their own attempt, and
--- entries with no free copy in bags are skipped quietly rather than flagged
--- as failed.
+-- place those items for them - whoever opened the trade. The whole batch (up
+-- to the free trade slots) goes in the same frame: each entry gets its own
+-- bag slot and its own empty trade slot up front, so nothing waits on the
+-- previous item's bounce window. Entries already "busy" (a Retry that opened
+-- this very trade) are left to their own attempt, and entries with no free
+-- copy in bags are skipped quietly rather than flagged as failed.
 local function autoFillForPartner(partner)
     if (not partner or not FL.Settings.GetTradeQueueAutoFillEnabled()) then return; end
 
@@ -478,27 +493,37 @@ local function autoFillForPartner(partner)
     end
     if (#pending == 0) then return; end
 
-    local index = 0;
-    local function placeNext()
+    C_Timer.After(AUTO_FILL_DELAY, function()
         if (not (TradeFrame and TradeFrame:IsShown())) then return; end
         local current = Util.UnitName("NPC");
         if (not (current and Util.namesMatch(current, partner, true))) then return; end
-        if (freeTradeSlots() == 0) then return; end
+        -- Don't drop whatever the player is holding into the trade.
+        if (CursorHasItem()) then return; end
 
-        index = index + 1;
-        local entry = pending[index];
-        if (not entry) then return; end
-
-        if (not isQueued(entry)
-            or Trade.GetEntryState(entry) == "busy"
-            or not findItemInBags(entry.itemID or Util.itemIDFromLink(entry.itemLink))) then
-            return placeNext();
+        local openSlots = {};
+        for i = 1, MAX_TRADE_SLOTS do
+            if (not GetTradePlayerItemLink(i)) then
+                table.insert(openSlots, i);
+            end
         end
 
-        Trade.AttemptTradeForQueueEntry(entry, placeNext, true);
-    end
+        local claimed = {};
+        local nextOpen = 1;
+        for _, entry in ipairs(pending) do
+            local tradeSlot = openSlots[nextOpen];
+            if (not tradeSlot) then break; end
 
-    C_Timer.After(AUTO_FILL_DELAY, placeNext);
+            if (isQueued(entry) and Trade.GetEntryState(entry) ~= "busy") then
+                local bag, slot = findItemInBags(entry.itemID or Util.itemIDFromLink(entry.itemLink), claimed);
+                if (bag and slot) then
+                    claimed[bag .. ":" .. slot] = true;
+                    nextOpen = nextOpen + 1;
+                    Trade.AttemptTradeForQueueEntry(entry, nil, true,
+                        { bag = bag, slot = slot, tradeSlot = tradeSlot });
+                end
+            end
+        end
+    end);
 end
 
 function Trade.Init()

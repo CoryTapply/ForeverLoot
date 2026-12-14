@@ -28,9 +28,9 @@ The glow itself is EllesmereUI's shared engine (EllesmereUI.Glows, style 5
 (startGlow below) - so Baganator-only users get the identical look.
 
 Matching is by itemID (same rule as Tooltip.lua's "Pending Trade" lines),
-limited to your own live bags 0-4 - the only containers Trade.lua's own bag
-scan trades from, so bank, reagent-bag and other characters' (Baganator
-cached view) copies stay unlit.
+limited to your own live bags (0-4 plus the reagent bag, Util.LastBagIndex) -
+the only containers Trade.lua's own bag scan trades from, so bank and other
+characters' (Baganator cached view) copies stay unlit.
 
 General settings page > "Trade Queue" toggles this
 (FL.Settings.GetBagTradeQueueHighlightEnabled); the checkbox is greyed out
@@ -183,7 +183,7 @@ end
 
 local function isQueuedInOwnBags(itemID, bag)
     return itemID ~= nil and queuedItemIDs[itemID] == true
-        and bag ~= nil and bag >= 0 and bag <= 4;
+        and bag ~= nil and bag >= 0 and bag <= FL.Util.LastBagIndex();
 end
 
 --------------------------------------------------------------------------
