@@ -12,6 +12,9 @@ Chat" section for the left-checkboxes/right-content pattern this follows.
 Below Sounds, a full-width "Trade Queue" section with the auto-fill toggle
 (Trade.lua) and the bag highlight toggle (BagHighlight.lua, EllesmereUI Bags or Baganator) - greyed out, with
 its desc swapped for a "requires" note, when neither bag addon is loaded.
+
+Below Trade Queue, a full-width "Review and Award" section with the toggle
+that docks the award window's item list on the right (UI/AwardWindow.lua).
 ]]
 
 local FL = ForeverLoot;
@@ -269,9 +272,46 @@ FL.UI.SettingsWindow.RegisterPage("general", "General", function(page)
         return top - height;
     end
 
+    --------------------------------------------------------------------------
+    -- "Review and Award" section - full width, below Trade Queue. Same
+    -- single-column shape as Trade Queue.
+    --------------------------------------------------------------------------
+
+    local awardOuter, awardInnerTop = buildFullWidthSection(page, "Review and Award");
+
+    local awardFrame = CreateFrame("Frame", nil, awardOuter);
+    awardFrame:SetPoint("TOPLEFT", awardOuter, "TOPLEFT", 0, awardInnerTop);
+    awardFrame:SetWidth(page.contentWidth);
+
+    local awardSection = setmetatable({
+        page = page,
+        frame = awardFrame,
+        width = page.contentWidth,
+        startY = 0,
+        nextRowY = 0,
+        rows = {},
+        items = {},
+    }, Widgets.SectionMethods);
+
+    awardSection:Checkbox{
+        key = "awardWindow.itemListRight",
+        label = "Show the item list on the right",
+        desc = "Moves the Review and Award window's item list to the right side of the window, with the candidate list on the left.",
+        default = false,
+    };
+
+    local function layoutAwardSection(top)
+        awardOuter:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, top);
+        local innerHeight = awardSection:Reflow();
+        local height = (-awardInnerTop) + innerHeight;
+        awardOuter:SetHeight(height);
+        return top - height;
+    end
+
     local function layoutFullWidthSections(top)
         local afterSounds = layoutSoundsSection(top);
-        return layoutTradeQueueSection(afterSounds - Sizes.layout.sectionGap);
+        local afterTrade = layoutTradeQueueSection(afterSounds - Sizes.layout.sectionGap);
+        return layoutAwardSection(afterTrade - Sizes.layout.sectionGap);
     end
 
     page.contentBottomOverride = layoutFullWidthSections(soundsTop);

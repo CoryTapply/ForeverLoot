@@ -212,6 +212,20 @@ function Settings.SetJumpToNextUnassigned(enabled)
     FL.DB.settings.awardWindowJumpToNextUnassigned = enabled and true or false;
 end
 
+-- General settings page, "Review and Award" section: puts the award
+-- window's item list on the right side instead of the left. Defaults off.
+-- The setter re-lays the window out live if it's already been built.
+function Settings.GetAwardItemListOnRight()
+    return (FL.DB and FL.DB.settings and FL.DB.settings.awardWindowItemListRight) == true;
+end
+
+function Settings.SetAwardItemListOnRight(enabled)
+    FL.DB.settings.awardWindowItemListRight = enabled and true or false;
+    if (FL.UI and FL.UI.AwardWindow and FL.UI.AwardWindow.ApplyLayoutSide) then
+        FL.UI.AwardWindow.ApplyLayoutSide();
+    end
+end
+
 --------------------------------------------------------------------------
 -- General settings page (UI/SettingsWindow/Pages/General.lua), "Sounds"
 -- section. Both read live by RollTracker.lua right before it plays each
@@ -664,6 +678,7 @@ local PATHS = {
     ["lootCouncil.includeOfficers"] = { get = Settings.GetIncludeGuildOfficers, set = Settings.SetIncludeGuildOfficers },
     ["lootCouncil.officerRankThreshold"] = { get = Settings.GetOfficerRankThreshold, set = Settings.SetOfficerRankThreshold },
     ["general.minimapButton"] = { get = Settings.GetMinimapButtonEnabled, set = Settings.SetMinimapButtonEnabled },
+    ["awardWindow.itemListRight"] = { get = Settings.GetAwardItemListOnRight, set = Settings.SetAwardItemListOnRight },
     ["sounds.raidWarning"] = { get = Settings.GetSoundRaidWarningEnabled, set = Settings.SetSoundRaidWarningEnabled },
     ["sounds.raidWarningSound"] = { get = Settings.GetSoundRaidWarningKey, set = Settings.SetSoundRaidWarningKey },
     ["sounds.selfSR"] = { get = Settings.GetSoundSelfSREnabled, set = Settings.SetSoundSelfSREnabled },

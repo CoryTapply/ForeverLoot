@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.11
+
+### Trade queue
+
+- When a trade opens, ForeverLoot now adds all of that player's queued items to the trade window at once, up to 6, instead of one about every half second.
+- Items in your reagent bag can now be traded from the Trade Queue. They're also included when you add tradeable items from your bags to a loot council session, and the bag highlight marks them.
+
+### Loot council
+
+- New **Show the item list on the right** option in the General settings page's **Review and Award** section moves the Review and Award window's item list to the right side. It's off by default.
+
 ## 1.0.10
 
 ### Trade queue

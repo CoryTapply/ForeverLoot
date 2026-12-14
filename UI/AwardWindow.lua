@@ -60,6 +60,7 @@ local REFRESH_THROTTLE = 0.1;
 -- Settings.GetWindowPosition/SetWindowPosition).
 local frame;
 local closeButton, endEarlyButton, historyButton;
+local itemPanelDivider;
 local itemPanel, itemCountText, progressTrack, progressFill, unassignedLabel, assignedLabel;
 local leftScroll, leftScrollChild;
 local gridIcons = {};
@@ -328,17 +329,15 @@ local function createGridIcon(parent)
 end
 
 local function createItemPanel()
+    -- Anchored by applyLayoutSide (once mainPanel exists), which docks it on
+    -- the left or right edge per Settings.GetAwardItemListOnRight.
     itemPanel = CreateFrame("Frame", nil, frame, "BackdropTemplate");
-    Pixel.SetBorderInsetPoint(itemPanel, "TOPLEFT", frame, "TOPLEFT", 1, -1, 0, -Sizes.titleBarHeight);
-    Pixel.SetBorderInsetPoint(itemPanel, "BOTTOMLEFT", frame, "BOTTOMLEFT", 1, 1);
     itemPanel:SetWidth(Sizes.itemPanel.width);
     Theme.Helpers.SetFlatBackdrop(itemPanel, Colors.sidebarBg, Colors.transparent, 0);
 
-    local divider = itemPanel:CreateTexture(nil, "ARTWORK");
-    divider:SetColorTexture(unpack(Colors.divider));
-    divider:SetPoint("TOPRIGHT", itemPanel, "TOPRIGHT", 0, 0);
-    divider:SetPoint("BOTTOMRIGHT", itemPanel, "BOTTOMRIGHT", 0, 0);
-    Pixel.SetLineWidth(divider, 1);
+    itemPanelDivider = itemPanel:CreateTexture(nil, "ARTWORK");
+    itemPanelDivider:SetColorTexture(unpack(Colors.divider));
+    Pixel.SetLineWidth(itemPanelDivider, 1);
 
     local pad = Sizes.itemPanel.padding;
 
@@ -1845,6 +1844,45 @@ end
 -- Window lifecycle
 --------------------------------------------------------------------------
 
+-- Docks the item list (itemPanel) on the window's left edge (default) or
+-- right edge (Settings.GetAwardItemListOnRight), with mainPanel filling the
+-- rest and the divider on whichever itemPanel edge faces mainPanel. Tracked
+-- under one "sidebar" key per region (rather than SetBorderInsetPoint's
+-- per-point keys) so a side switch fully replaces the old anchors instead of
+-- leaving a stale point:<X> tracker to re-add them on the next pixel-grid
+-- change.
+local function applyLayoutSide()
+    if (not itemPanel or not mainPanel) then return; end
+    -- outer: the window edge the item panel docks against; inner: its edge
+    -- facing mainPanel.
+    local outer, inner, sign = "LEFT", "RIGHT", 1;
+    if (FL.Settings.GetAwardItemListOnRight()) then outer, inner, sign = "RIGHT", "LEFT", -1; end
+
+    Pixel.Track(itemPanel, "sidebar", function()
+        local b = Pixel.PixelSize(1, itemPanel);
+        itemPanel:ClearAllPoints();
+        itemPanel:SetPoint("TOP" .. outer, frame, "TOP" .. outer, sign * b, -b - Sizes.titleBarHeight);
+        itemPanel:SetPoint("BOTTOM" .. outer, frame, "BOTTOM" .. outer, sign * b, b);
+    end);
+    Pixel.Track(mainPanel, "sidebar", function()
+        local b = Pixel.PixelSize(1, mainPanel);
+        mainPanel:ClearAllPoints();
+        mainPanel:SetPoint("TOP" .. outer, itemPanel, "TOP" .. inner, 0, 0);
+        mainPanel:SetPoint("BOTTOM" .. inner, frame, "BOTTOM" .. inner, -sign * b, b);
+    end);
+
+    itemPanelDivider:ClearAllPoints();
+    itemPanelDivider:SetPoint("TOP" .. inner, itemPanel, "TOP" .. inner, 0, 0);
+    itemPanelDivider:SetPoint("BOTTOM" .. inner, itemPanel, "BOTTOM" .. inner, 0, 0);
+end
+
+--- Re-docks the item list after the General page's "Review and Award"
+--- setting changes (Settings.SetAwardItemListOnRight). No-op until the
+--- window has been built; ensureFrame applies the current setting itself.
+function AwardWindow.ApplyLayoutSide()
+    applyLayoutSide();
+end
+
 local function ensureFrame()
     if (frame) then return; end
 
@@ -1865,8 +1903,7 @@ local function ensureFrame()
     createItemPanel();
 
     mainPanel = CreateFrame("Frame", nil, frame);
-    mainPanel:SetPoint("TOPLEFT", itemPanel, "TOPRIGHT", 0, 0);
-    Pixel.SetBorderInsetPoint(mainPanel, "BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1);
+    applyLayoutSide();
 
     local header, headerDivider = createHeaderRow();
     createFooter();
