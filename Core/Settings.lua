@@ -30,6 +30,9 @@ function Settings.Init()
     local lc = s.lootCouncil;
     lc.includeOfficers = (lc.includeOfficers == true);
     lc.officerRankThreshold = lc.officerRankThreshold or 1;
+    -- Loot Responses page > "Only show usable items" (LootCouncil.AutoPassUnusable).
+    -- Off by default.
+    lc.autoPassUnusable = (lc.autoPassUnusable == true);
 
     -- Loot Rolls > Chat section (LootChat.lua). Seeded here as plain data
     -- only - NOT through the Set* functions below, which also apply live
@@ -304,6 +307,20 @@ end
 
 function Settings.SetIncludeGuildOfficers(v)
     FL.DB.settings.lootCouncil.includeOfficers = v and true or false;
+end
+
+-- Loot Responses page > "Only show usable items": auto-pass council items
+-- this character can't use (LootCouncil.AutoPassUnusable). Turning it on
+-- mid-session applies it to the live session's pending items right away.
+function Settings.GetAutoPassUnusable()
+    return (FL.DB and FL.DB.settings and FL.DB.settings.lootCouncil and FL.DB.settings.lootCouncil.autoPassUnusable) and true or false;
+end
+
+function Settings.SetAutoPassUnusable(enabled)
+    FL.DB.settings.lootCouncil.autoPassUnusable = enabled and true or false;
+    if (enabled and FL.LootCouncil and FL.LootCouncil.AutoPassUnusable) then
+        FL.LootCouncil.AutoPassUnusable();
+    end
 end
 
 -- Guild rank index (0 = Guild Master, lower = higher rank) at or below which

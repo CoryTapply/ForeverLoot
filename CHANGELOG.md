@@ -11,7 +11,12 @@
 
 ### Loot council
 
+- New **Only show usable items** setting at the top of the Loot Responses settings page, off by default. When it's on, ForeverLoot automatically passes on council items you can't equip. They still appear under the sent items at the bottom of the response window, so you can change your response.
+- When a whole raid responds at once, the loot council windows no longer redraw once for every single response.
 - Hover the large item icon at the top of the loot council window to see the selected item's tooltip.
+- Loot council history now always goes to the guild of the person who started the session, even when they're too far away for your game to see their guild. Before, those runs could end up under "Other guild" in the history window.
+- Shift-click an item's icon in the loot history window to link it in chat, or ctrl-click it to preview it in the Dressing Room.
+- When you expand an item in the loot history window, candidates with the same number of votes are now sorted by response, the same order the award window uses.
 - Fixed some loot history not syncing between guild members, and reassigned items sometimes showing up twice in history.
 - Fixed druids showing up with white names in the loot history window. Druid history synced from other players lost its class, so the name had no class color.
 

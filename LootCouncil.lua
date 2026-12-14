@@ -223,7 +223,7 @@ local function bump(cause)
     FL.Sync.CouncilSessionDomain:Bump(cause);
 end
 
-lcSend = function(action, content, channel, recipient)
+lcSend = function(action, content, channel, recipient, prio)
     local distribution, target = Util.GroupDistribution(channel or "GROUP", recipient);
 
     local payload = { a = action, b = content, c = Util.playerFqn() };
@@ -236,7 +236,7 @@ lcSend = function(action, content, channel, recipient)
 
     lcLog(2, "sent %s · to %s", tostring(action), target or tostring(distribution):lower());
 
-    AceComm:SendCommMessage(LC_PREFIX, encoded, distribution, target, "NORMAL");
+    AceComm:SendCommMessage(LC_PREFIX, encoded, distribution, target, prio or "NORMAL");
 end
 
 onLCMessage = function(prefix, encoded, distribution, senderName)
@@ -625,6 +625,10 @@ local function applySessionStart(Message)
         items[i] = buildSessionItemEntry(itemLink, i);
     end
 
+    -- The leader's guild, which this session's history belongs to (nil from
+    -- a leader on a version that doesn't send it).
+    local hasGuild = FL.Sync.Buckets.ValidGuild(content.guildName, content.guildRealm);
+
     FL.DB.lootCouncil.session = {
         id = content.sessionId,
         initiatorFqn = Message.senderFqn,
@@ -636,6 +640,9 @@ local function applySessionStart(Message)
         responses = responses,
         council = council,
         rev = 0,
+        leaderGuildName = hasGuild and content.guildName or nil,
+        leaderGuildRealm = hasGuild and content.guildRealm or nil,
+        leaderGuildless = (not hasGuild and content.guildless == true) or nil,
     };
     LootCouncil.CurrentSession = FL.DB.lootCouncil.session;
     bump("start");
@@ -659,6 +666,7 @@ local function applySessionStart(Message)
     -- this one's council.
     closeAwardWindowIfNoAccess();
 
+    LootCouncil.AutoPassUnusable();
     if (FL.UI.RespondWindow and FL.UI.RespondWindow.MaybeAutoShow) then
         FL.UI.RespondWindow.MaybeAutoShow();
     end
@@ -698,6 +706,7 @@ local function applySessionAddItems(Message)
         lcSend("presenceAck", nil, "GROUP");
     end
 
+    LootCouncil.AutoPassUnusable();
     if (FL.UI.RespondWindow and FL.UI.RespondWindow.MaybeAutoShow) then
         FL.UI.RespondWindow.MaybeAutoShow();
     end
@@ -744,11 +753,19 @@ function LootCouncil.SendToRaid()
         itemLinks[i] = draftItem.itemLink;
     end
 
+    -- Our guild, so every raider files this session's awards under it
+    -- (Data/Buckets.lua's ForeignKeyForSession). Neither field is sent while
+    -- our guild name hasn't loaded yet; raiders then work it out themselves.
+    local guildName, guildRealm = FL.Sync.Buckets.MyGuild();
+
     lcSend("sessionStart", {
         sessionId = sessionId,
         items = itemLinks,
         council = LootCouncil.SelectedCouncilNames(),
         responses = FL.Responses.SessionSnapshot(),
+        guildName = guildName,
+        guildRealm = guildRealm,
+        guildless = (not IsInGuild()) or nil,
     }, "GROUP");
 
     return true;
@@ -852,29 +869,10 @@ end
 -- this client's own view.
 local nextArrivalIndex = 0;
 
---- Sends this client's response for one item in the current session.
---- Applies the response to CurrentSession locally FIRST (optimistic update -
---- same shape applyResponse below builds, respondedAt/approvals preserved
---- the same way), so the response window can reorder the item immediately
---- instead of waiting on the round trip through the server and back (the
---- self-looped broadcast that used to be the only thing that mutated local
---- state here). applyResponse still reconciles this entry - and clears
---- sendFailed - when that echo actually arrives.
---- If the send itself errors, the optimistic entry is rolled back to
---- whatever candidate entry existed before (nil for a first-time response)
---- and item.sendFailed is set so UI/RespondWindow.lua can show
---- "Failed to send" and sort the item to the bottom of the pending list
---- instead of leaving it looking answered.
----@param itemSession number
----@param responseId number one of the current SESSION's response snapshot ids (Session.responses)
----@param note string|nil
-function LootCouncil.SubmitResponse(itemSession, responseId, note)
-    local Session = LootCouncil.CurrentSession;
-    if (not Session or Session.status ~= "active") then return; end
-    local item = Session.items[itemSession];
-    if (not item) then return; end
-    if (not Session.responses or not FL.Responses.GetById(Session.responses, responseId)) then return; end
-
+--- Writes my own candidate entry for `item` (the optimistic half of a
+--- response) and returns what's needed to send it or roll it back. Shared
+--- by SubmitResponse and the auto-pass queue below.
+local function applyLocalResponse(item, responseId, note)
     local myName = Util.stripRealm(Util.UnitName("player"));
     local _, classFile = UnitClass("player");
 
@@ -906,20 +904,55 @@ function LootCouncil.SubmitResponse(itemSession, responseId, note)
     if (item.preVotes) then item.preVotes[myName] = nil; end
     item.sendFailed = false;
 
+    return { myName = myName, previous = previous, preVote = preVote };
+end
+
+--- Broadcasts my current candidate entry for `item`, rolling the local
+--- write back (to `undo`, from applyLocalResponse) if the send throws.
+local function sendLocalResponse(Session, item, undo, prio)
+    local candidate = item.candidates[undo.myName];
     local ok = pcall(lcSend, "response", {
         sessionId = Session.id,
-        itemSession = itemSession,
-        response = responseId,
-        note = note or "",
-        class = classFile,
-        equipped = equipped,
-    }, "GROUP");
+        itemSession = item.session,
+        response = candidate.response,
+        note = candidate.note or "",
+        class = candidate.class,
+        equipped = candidate.equipped,
+    }, "GROUP", nil, prio);
 
     if (not ok) then
-        item.candidates[myName] = previous;
-        if (preVote) then item.preVotes[myName] = preVote; end -- restore, still pre-response
+        item.candidates[undo.myName] = undo.previous;
+        if (undo.preVote) then item.preVotes[undo.myName] = undo.preVote; end -- restore, still pre-response
         item.sendFailed = true;
     end
+    return ok;
+end
+
+--- Sends this client's response for one item in the current session.
+--- Applies the response to CurrentSession locally FIRST (optimistic update -
+--- same shape applyResponse below builds, respondedAt/approvals preserved
+--- the same way), so the response window can reorder the item immediately
+--- instead of waiting on the round trip through the server and back (the
+--- self-looped broadcast that used to be the only thing that mutated local
+--- state here). applyResponse still reconciles this entry - and clears
+--- sendFailed - when that echo actually arrives.
+--- If the send itself errors, the optimistic entry is rolled back to
+--- whatever candidate entry existed before (nil for a first-time response)
+--- and item.sendFailed is set so UI/RespondWindow.lua can show
+--- "Failed to send" and sort the item to the bottom of the pending list
+--- instead of leaving it looking answered.
+---@param itemSession number
+---@param responseId number one of the current SESSION's response snapshot ids (Session.responses)
+---@param note string|nil
+function LootCouncil.SubmitResponse(itemSession, responseId, note)
+    local Session = LootCouncil.CurrentSession;
+    if (not Session or Session.status ~= "active") then return; end
+    local item = Session.items[itemSession];
+    if (not item) then return; end
+    if (not Session.responses or not FL.Responses.GetById(Session.responses, responseId)) then return; end
+
+    local undo = applyLocalResponse(item, responseId, note);
+    sendLocalResponse(Session, item, undo);
 
     if (FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then
         FL.UI.RespondWindow.Refresh();
@@ -929,12 +962,140 @@ function LootCouncil.SubmitResponse(itemSession, responseId, note)
     end
 end
 
+--------------------------------------------------------------------------
+-- Auto-pass on unusable items (Loot Responses page > "Only show usable
+-- items", Settings.GetAutoPassUnusable). The Pass is written locally at
+-- once, so the item drops straight into the Respond window's sent group,
+-- but the broadcasts are paced: every raider auto-passing at the same
+-- session-start instant would otherwise put hundreds of messages on the
+-- wire at once (and a raider's own real clicks would queue behind their
+-- passes in ChatThrottleLib's per-prefix FIFO). Sent at BULK so a manual
+-- NORMAL response always goes ahead of them.
+--------------------------------------------------------------------------
+
+local AUTO_PASS_FIRST_DELAY_MIN = 0.5;
+local AUTO_PASS_FIRST_DELAY_MAX = 2.5;
+local AUTO_PASS_INTERVAL = 0.25;
+
+local autoPassQueue = {}; -- { { sessionId, itemSession, passId, undo }, ... }
+local autoPassDraining = false;
+
+local function findPassId(Session)
+    for _, r in ipairs(Session.responses or {}) do
+        if (r.kind == "pass") then return r.id; end
+    end
+    return nil;
+end
+
+local drainAutoPass;
+drainAutoPass = function()
+    local entry = table.remove(autoPassQueue, 1);
+    if (not entry) then autoPassDraining = false; return; end
+
+    local Session = LootCouncil.CurrentSession;
+    local item = Session and Session.status == "active" and Session.id == entry.sessionId
+        and Session.items[entry.itemSession];
+    local candidate = item and item.candidates[entry.undo.myName];
+
+    -- Skipped when the session moved on, or I already changed this item
+    -- myself (that change sent its own message). An entry wiped by a
+    -- snapshot import is simply dropped; the next session start re-checks.
+    if (candidate and candidate.response == entry.passId) then
+        lcLog(2, "auto-pass sent for %s", itemLabel(Session, entry.itemSession));
+        if (not sendLocalResponse(Session, item, entry.undo, "BULK")) then
+            if (FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then FL.UI.RespondWindow.Refresh(); end
+        end
+    end
+
+    if (#autoPassQueue > 0) then
+        C_Timer.After(AUTO_PASS_INTERVAL, drainAutoPass);
+    else
+        autoPassDraining = false;
+    end
+end
+
+local function queueAutoPassSend(Session, item, passId, undo)
+    table.insert(autoPassQueue, { sessionId = Session.id, itemSession = item.session, passId = passId, undo = undo });
+    if (autoPassDraining) then return; end
+    autoPassDraining = true;
+    local delay = AUTO_PASS_FIRST_DELAY_MIN + math.random() * (AUTO_PASS_FIRST_DELAY_MAX - AUTO_PASS_FIRST_DELAY_MIN);
+    C_Timer.After(delay, drainAutoPass);
+end
+
+--- Auto-passes item `item` if it's still unanswered and unusable. Returns
+--- true if it passed. Item info must already be cached.
+local function autoPassItem(Session, item, passId)
+    local myName = Util.stripRealm(Util.UnitName("player"));
+    if (item.candidates[myName] or item.awardedTo) then return false; end
+    if (not Util.IsItemUnusableByPlayer(item.itemLink)) then return false; end
+
+    local undo = applyLocalResponse(item, passId, "");
+    queueAutoPassSend(Session, item, passId, undo);
+    lcLog(1, "auto-passing %s (not usable)", itemLabel(Session, item.session));
+    return true;
+end
+
+--- Passes on every unanswered item in the current session this character
+--- can't use, when the setting is on. Called before each Respond window
+--- auto-show (session start, items added, synced new session) and when the
+--- setting is turned on mid-session.
+function LootCouncil.AutoPassUnusable()
+    if (not FL.Settings.GetAutoPassUnusable()) then return; end
+    local Session = LootCouncil.CurrentSession;
+    if (not Session or Session.status ~= "active") then return; end
+    local passId = findPassId(Session);
+    if (not passId) then return; end
+
+    local myName = Util.stripRealm(Util.UnitName("player"));
+    local passedAny = false;
+    for _, item in ipairs(Session.items) do
+        if (not item.candidates[myName] and not item.awardedTo and Util.isValidItemLink(item.itemLink)) then
+            if (Util.GetItemInfo(item.itemLink)) then
+                if (autoPassItem(Session, item, passId)) then passedAny = true; end
+            else
+                local sessionId = Session.id;
+                Item:CreateFromItemLink(item.itemLink):ContinueOnItemLoad(function()
+                    local current = LootCouncil.CurrentSession;
+                    if (not FL.Settings.GetAutoPassUnusable()) then return; end
+                    if (not current or current.id ~= sessionId or current.status ~= "active") then return; end
+                    if (current.items[item.session] ~= item) then return; end
+                    if (autoPassItem(current, item, passId)) then
+                        if (FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then FL.UI.RespondWindow.Refresh(); end
+                    end
+                end);
+            end
+        end
+    end
+
+    if (passedAny and FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then
+        FL.UI.RespondWindow.Refresh();
+    end
+end
+
 -- Applied locally by every client (sender included, via the self-looped
 -- broadcast) when a response message is processed. respondedAt and approvals
 -- are preserved from any existing entry on an update, not reset - this is
 -- what keeps a raider's position in the "Responded" section fixed once
 -- crossed (see UI/RespondWindow.lua), and keeps any council
 -- votes already cast (Phase 5) from being wiped out by a later response edit.
+-- Responses arrive in bursts (a whole raid answering, or auto-passing, at
+-- session start) - coalesce every response landing in the same frame into
+-- one repaint of each window instead of one per message.
+local windowRefreshPending = false;
+local function scheduleWindowRefresh()
+    if (windowRefreshPending) then return; end
+    windowRefreshPending = true;
+    C_Timer.After(0, function()
+        windowRefreshPending = false;
+        if (FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then
+            FL.UI.RespondWindow.Refresh();
+        end
+        if (FL.UI.AwardWindow and FL.UI.AwardWindow.Refresh) then
+            FL.UI.AwardWindow.Refresh();
+        end
+    end);
+end
+
 local function applyResponse(Message)
     local content = Message.content;
     if (type(content) ~= "table" or not content.sessionId or not content.itemSession
@@ -980,12 +1141,7 @@ local function applyResponse(Message)
     lcLog(1, "%s answered \"%s\" on %s", Message.senderName, responseLabel(Session, content.response),
         itemLabel(Session, content.itemSession));
 
-    if (FL.UI.RespondWindow and FL.UI.RespondWindow.Refresh) then
-        FL.UI.RespondWindow.Refresh();
-    end
-    if (FL.UI.AwardWindow and FL.UI.AwardWindow.Refresh) then
-        FL.UI.AwardWindow.Refresh();
-    end
+    scheduleWindowRefresh();
 end
 LootCouncil.CommActions.response = applyResponse;
 
@@ -1929,7 +2085,9 @@ LootCouncil.CommActions.sessionEndEarly = applySessionEndEarly;
 --- Replaces CurrentSession wholesale with a session caught up from another
 --- raid member's snapshot (a late join, reload or disconnect). `plain` is
 --- the decoded snapshot - id, initiatorFqn, initiatorIsMe, startedAtServer,
---- rev, status, endedAt, responses, and items carrying itemLink,
+--- rev, status, endedAt, responses, the leader's guild (leaderGuildName,
+--- leaderGuildRealm, leaderGuildless; all nil from an older leader's
+--- snapshot), and items carrying itemLink,
 --- awardedTo/At, awardCount, removedEarly, candidates and preVotes. Item
 --- entries are rebuilt through buildSessionItemEntry so their shape matches
 --- a live session exactly. `councilNames` becomes the session's council
@@ -1981,6 +2139,9 @@ function LootCouncil.ReplaceSession(plain, councilNames)
         responses = plain.responses,
         council = councilSet(councilNames),
         rev = plain.rev,
+        leaderGuildName = plain.leaderGuildName,
+        leaderGuildRealm = plain.leaderGuildRealm,
+        leaderGuildless = plain.leaderGuildless,
     };
     LootCouncil.CurrentSession = FL.DB.lootCouncil.session;
 
@@ -2001,6 +2162,7 @@ function LootCouncil.ReplaceSession(plain, councilNames)
     -- Only a session we didn't already have pops the windows, like a fresh
     -- sessionStart would; catching up one we hold just repaints.
     if (isNewSession and plain.status == "active") then
+        LootCouncil.AutoPassUnusable();
         if (FL.UI.RespondWindow and FL.UI.RespondWindow.MaybeAutoShow) then
             FL.UI.RespondWindow.MaybeAutoShow();
         end

@@ -986,16 +986,49 @@ end
 -- Result rows. See §5-6.
 --------------------------------------------------------------------------
 
+-- Fallback rank for a history response whose label no longer matches any
+-- entry in the live response list (renamed/deleted since the award): keeps
+-- the default kind order (text responses, then PvP, Transmog, Pass).
+local KIND_RANK = { text = 1, pvp = 2, mog = 3, pass = 4 };
+
+--- Rank used to order history responses the way the award window does
+--- (Session/Awards.lua's ResponseOrder). History copies are id-less
+--- {label,color,kind} records (Responses.HistoryCopy), so the position is
+--- recovered by matching the label against the active profile's live list;
+--- an unmatched label sorts after every matched one, by kind.
+local function buildResponseRanker()
+    local orderByLabel = {};
+    local list = Responses.GetList() or {};
+    for i, resp in ipairs(list) do
+        local key = resp.label and resp.label:lower();
+        if (key and not orderByLabel[key]) then orderByLabel[key] = i; end
+    end
+    local base = #list;
+    return function(response)
+        if (not response) then return math.huge; end
+        local matched = response.label and orderByLabel[response.label:lower()];
+        if (matched) then return matched; end
+        return base + (KIND_RANK[response.kind] or 5);
+    end;
+end
+
 local function buildCandidateList(entry)
     local list = {};
+    local rank = buildResponseRanker();
     for name, data in pairs(entry.responses or {}) do
-        table.insert(list, { name = name, response = data.response, note = data.note, votes = data.votes or 0, class = data.class });
+        table.insert(list, {
+            name = name, response = data.response, note = data.note, votes = data.votes or 0, class = data.class,
+            responseRank = rank(data.response),
+        });
     end
     local winnerName = entry.awardedTo;
     table.sort(list, function(a, b)
         if ((a.name == winnerName) ~= (b.name == winnerName)) then return a.name == winnerName; end
         if (a.votes ~= b.votes) then return a.votes > b.votes; end
-        return a.name:lower() < b.name:lower();
+        if (a.responseRank ~= b.responseRank) then return a.responseRank < b.responseRank; end
+        local aName, bName = a.name:lower(), b.name:lower();
+        if (aName ~= bName) then return aName < bName; end
+        return a.name < b.name;
     end);
     return list;
 end
@@ -1221,7 +1254,14 @@ local function createResultRow()
     row:HookScript("OnEnter", function(self) if (not self.expanded) then self:SetBackdropColor(unpack(Colors.hoverBg)); end end);
     row:HookScript("OnLeave", function(self) if (not self.expanded) then self:SetBackdropColor(unpack(Colors.transparent)); end end);
     row:SetScript("OnClick", function(self)
-        if (self.entry) then toggleExpand(self.entry.id); end
+        if (not self.entry) then return; end
+        -- The icon is a texture on the row itself, so a shift/ctrl-click on
+        -- it lands here: link / dress up instead of toggling the row.
+        if (Util.IsMouseOverVisible(self.icon, resultsScroll)
+            and Util.HandleItemLinkClick(self.entry.itemLink)) then
+            return;
+        end
+        toggleExpand(self.entry.id);
     end);
 
     row.icon = row:CreateTexture(nil, "ARTWORK");

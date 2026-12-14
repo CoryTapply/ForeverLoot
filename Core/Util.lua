@@ -320,6 +320,43 @@ function Util.GetItemQualityColor(quality)
     return C_Item.GetItemQualityColor(quality);
 end
 
+-- True when the item's tooltip shows any red line for this character: an
+-- armor/weapon type they can't use, a class restriction, an unmet level or
+-- skill requirement. Same signal the client uses to tint an item red. The
+-- item must already be cached (an uncached link renders an empty tooltip,
+-- which reads as usable) - callers wait on ContinueOnItemLoad first.
+local usabilityTooltip;
+local USABILITY_TOOLTIP_NAME = "ForeverLootUsabilityScanTooltip";
+
+local function isRedLine(fontString)
+    if (not fontString or not fontString:IsShown()) then return false; end
+    local text = fontString:GetText();
+    if (not text or text == "") then return false; end
+    local r, g, b = fontString:GetTextColor();
+    return r > 0.99 and g < 0.2 and b < 0.2;
+end
+
+function Util.IsItemUnusableByPlayer(itemLink)
+    if (not Util.isValidItemLink(itemLink)) then return false; end
+    if (not usabilityTooltip) then
+        usabilityTooltip = CreateFrame("GameTooltip", USABILITY_TOOLTIP_NAME, nil, "GameTooltipTemplate");
+    end
+    usabilityTooltip:SetOwner(UIParent, "ANCHOR_NONE");
+    usabilityTooltip:ClearLines();
+    usabilityTooltip:SetHyperlink(itemLink);
+
+    local unusable = false;
+    for i = 2, usabilityTooltip:NumLines() do -- line 1 is the item name
+        if (isRedLine(_G[USABILITY_TOOLTIP_NAME .. "TextLeft" .. i])
+            or isRedLine(_G[USABILITY_TOOLTIP_NAME .. "TextRight" .. i])) then
+            unusable = true;
+            break;
+        end
+    end
+    usabilityTooltip:Hide();
+    return unusable;
+end
+
 function Util.itemIDFromLink(itemLink)
     if (type(itemLink) ~= "string") then return nil; end
     local id = string.match(itemLink, "item:(%d+)");

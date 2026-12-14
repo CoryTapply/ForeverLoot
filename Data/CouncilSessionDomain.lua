@@ -352,6 +352,11 @@ function CouncilSessionDomain:Export()
         s.initiatorFqn or "?", s.id, s.startedAtServer or 0,
         (s.status == "active") and STATUS_ACTIVE or STATUS_ENDED, s.endedAt or 0,
         builder:Players(), responses, council, items,
+        -- [10] the leader's guild, which this session's history belongs to:
+        -- { name, realm }, {} for a guildless leader, or absent when unknown.
+        -- Trailing and optional, so older clients just ignore it.
+        (s.leaderGuildName and s.leaderGuildRealm) and { s.leaderGuildName, s.leaderGuildRealm }
+            or (s.leaderGuildless and {}) or nil,
     };
     return version, payload, { rev = s.rev or 0, items = #s.items };
 end
@@ -367,8 +372,8 @@ local function isNum(v) return type(v) == "number"; end
 --- (nil, reason).
 local function decodePayload(p)
     if (type(p) ~= "table") then return nil, "badType"; end
-    local leaderFqn, sessionId, startedAt, status, endedAt, players, responses, roster, items =
-        p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9];
+    local leaderFqn, sessionId, startedAt, status, endedAt, players, responses, roster, items, guild =
+        p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10];
     if (type(leaderFqn) ~= "string" or not isNum(sessionId) or not isNum(startedAt) or not isNum(endedAt)) then
         return nil, "badType";
     end
@@ -480,9 +485,23 @@ local function decodePayload(p)
         };
     end
 
+    -- Optional (absent from an older client's snapshot); anything malformed
+    -- is just treated as unknown rather than rejecting the whole session.
+    local leaderGuildName, leaderGuildRealm, leaderGuildless = nil, nil, nil;
+    if (type(guild) == "table") then
+        if (FL.Sync.Buckets.ValidGuild(guild[1], guild[2])) then
+            leaderGuildName, leaderGuildRealm = guild[1], guild[2];
+        elseif (guild[1] == nil) then
+            leaderGuildless = true;
+        end
+    end
+
     return {
         id = sessionId,
         initiatorFqn = leaderFqn,
+        leaderGuildName = leaderGuildName,
+        leaderGuildRealm = leaderGuildRealm,
+        leaderGuildless = leaderGuildless,
         startedAtServer = startedAt,
         status = (status == STATUS_ACTIVE) and "active" or "ended",
         endedAt = (endedAt ~= 0) and endedAt or nil,

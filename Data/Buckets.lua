@@ -27,7 +27,11 @@ the wrong guild's history.
 Awards from a loot council session led by another guild's raid leader go to
 that guild's parked bucket (Buckets.ForeignKeyForSession +
 Buckets.ApplyRowToBucket, called from LootCouncil.RecordHistory): the raider
-keeps their own record of the run, and their own guild never sees it.
+keeps their own record of the run, and their own guild never sees it. The
+leader sends their guild with the session (sessionStart and the session
+snapshot), so every raider files the run under the same guild however far
+away the leader is; it's only worked out locally for a leader on an older
+version.
 ]]
 
 local FL = ForeverLoot;
@@ -66,6 +70,23 @@ function Buckets.MyKey()
     if (not IsInGuild()) then return NONE; end
     local guildName, _, _, guildRealm = GetGuildInfo("player");
     return Buckets.KeyForGuild(guildName, guildRealm);
+end
+
+--- This character's guild name and realm (realm always filled in, so it
+--- still means the same guild to a raider on another realm), or nil while
+--- not in a guild or before the guild name has loaded. The session leader
+--- sends this with the session (LootCouncil.SendToRaid).
+function Buckets.MyGuild()
+    if (not IsInGuild()) then return nil; end
+    local guildName, _, _, guildRealm = GetGuildInfo("player");
+    if (not guildName or guildName == "") then return nil; end
+    return guildName, realmOrMine(guildRealm);
+end
+
+--- Validates a guild name/realm pair that came from another client.
+function Buckets.ValidGuild(guildName, guildRealm)
+    return type(guildName) == "string" and guildName ~= "" and #guildName <= 64
+        and type(guildRealm) == "string" and guildRealm ~= "" and #guildRealm <= 64;
 end
 
 function Buckets.ActiveKey()
@@ -193,6 +214,23 @@ function Buckets.ForeignKeyForSession(Session)
         return (Session.historyGuildKey ~= active) and Session.historyGuildKey or nil;
     end
 
+    -- The leader sent their own guild with the session: that's the answer,
+    -- wherever they're standing.
+    if (Buckets.ValidGuild(Session.leaderGuildName, Session.leaderGuildRealm)) then
+        local key = Buckets.KeyForGuild(Session.leaderGuildName, Session.leaderGuildRealm);
+        Session.historyGuildKey = key;
+        Session.historyGuildLabel = Session.leaderGuildName;
+        return (key ~= active) and key or nil;
+    end
+    -- A guildless leader: nobody else's history to file it under, so it
+    -- stays with ours (the same as before guilds were sent).
+    if (Session.leaderGuildless) then
+        Session.historyGuildKey = active;
+        return nil;
+    end
+
+    -- Below: a leader on a version that doesn't send their guild yet, so
+    -- work it out here.
     local leader = Util.stripRealm(Session.initiatorFqn or "");
     if (leader == "" or leader == "?") then return nil; end
 

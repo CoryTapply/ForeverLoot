@@ -542,7 +542,10 @@ Relayout = function(page)
         + 8 + page._listBox:GetHeight() + ADD_BUTTON_GAP + page._addButton:GetHeight() + statusHeight;
     local rightColumnHeight = page._rightHeadingHeight + page._howItWorksHeight + page._shareHeight;
 
-    page.contentBottomOverride = page.contentTop - page._previewHeadingHeight - page._stage:GetHeight()
+    local personalHeight = page._personalHeadingHeight
+        + page._usableRow.Remeasure(page.contentWidth) + Sizes.layout.sectionGap;
+
+    page.contentBottomOverride = page.contentTop - personalHeight - page._previewHeadingHeight - page._stage:GetHeight()
         - Sizes.layout.sectionGap - math.max(leftColumnHeight, rightColumnHeight) - 20;
 
     FL.UI.SettingsRegistry.LayoutCurrentPage();
@@ -1143,9 +1146,27 @@ FL.UI.SettingsWindow.RegisterPage("lootresponses", "Loot Responses", function(pa
     page._rows = {};
     page._pills = {};
 
+    -- Personal setting (full width) - unlike everything below it, this one
+    -- is this player's own, not part of the button list a session sends.
+    local personalHeading, personalHeadingHeight = buildHeading(page.frame, contentWidth, "Your Response Window");
+    personalHeading:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, page.contentTop);
+
+    local usableRow = Widgets.BuildCheckboxRow(page.frame, {
+        label = "Only show usable items",
+        desc = "Automatically passes on items you can't equip. You can still find them under the sent items at the bottom of the window and change your response.",
+        onChange = function(checked) FL.Settings.SetAutoPassUnusable(checked); end,
+    }, contentWidth);
+    usableRow.frame:SetPoint("TOPLEFT", personalHeading, "BOTTOMLEFT", 0, 0);
+    usableRow.checkbox:SetChecked(FL.Settings.GetAutoPassUnusable());
+    page._usableRow = usableRow;
+    page._personalHeadingHeight = personalHeadingHeight;
+    if (page.searchEntries) then
+        table.insert(page.searchEntries, { label = "Only show usable items", frame = usableRow.frame });
+    end
+
     -- Preview (full width).
     local previewHeading, previewHeadingHeight = buildHeading(page.frame, contentWidth, "Preview");
-    previewHeading:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, page.contentTop);
+    previewHeading:SetPoint("TOPLEFT", usableRow.frame, "BOTTOMLEFT", 0, -Sizes.layout.sectionGap);
     page._previewHeadingHeight = previewHeadingHeight;
 
     local stage = CreateFrame("Frame", nil, page.frame, "BackdropTemplate");
