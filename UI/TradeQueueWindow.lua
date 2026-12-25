@@ -44,18 +44,23 @@ local STATE_TAG_TEXT = {
     queued = "Queued",
     busy = "Trading…",
     failed = "Failed",
+    -- Taken back out of the open trade window; still owed (see Trade.lua's
+    -- reconcileWithTradeWindow). Goes back to "Queued" when the trade closes.
+    removed = "Removed",
 };
 
 local STATE_TAG_COLOR = {
     queued = Colors.controlHover,
     busy = Colors.gold,
     failed = Colors.sessionDeleteHoverIcon,
+    removed = Colors.controlHover,
 };
 
 local STATE_BORDER_COLOR = {
     queued = Colors.memberBorder,
     busy = Colors.gold,
     failed = Colors.awardWarningBorder,
+    removed = Colors.memberBorder,
 };
 
 local STATUS_KIND_COLOR = {
@@ -73,6 +78,9 @@ local FAILURE_REASON_TEXT = {
     ["You don't have this item in your bags."] = "it isn't in your bags.",
     ["You're already trading with someone else."] = "you're already trading with someone else.",
     ["Trade window did not open."] = "the trade window didn't open.",
+    ["You don't have a tradeable copy of this item."] = "your copy is no longer tradeable.",
+    ["Item didn't go into the trade window."] = "it didn't go into the trade window. Drag it in or retry.",
+    ["No free trade slot left."] = "no free trade slot left.",
 };
 
 local function describeFailure(reason)
@@ -587,6 +595,16 @@ function TradeQueueWindow.NotifyAttemptResult(entry, success, reason)
     end
 
     TradeQueueWindow.Refresh();
+end
+
+-- Called from Trade.lua's reconcileWithTradeWindow when a placed item is
+-- taken back out of the open trade window - it's still in the queue.
+function TradeQueueWindow.NotifyRemovedFromTrade(entry)
+    if (not frame) then return; end
+
+    local classFile = Util.lookupClass(Util.groupMembers(), entry.winner);
+    SetStatus("info", ("%s was removed from the trade with %s. It's still in the queue."):format(
+        entry.itemLink or "?", Util.classColoredName(entry.winner or "?", classFile)));
 end
 
 -- Called from Trade.lua's onItemActuallyTraded once ERR_TRADE_COMPLETE

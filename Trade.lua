@@ -22,7 +22,11 @@ semi-protected client behavior and that's a known-working reference:
   "next free" slot before the server confirms the first.
 - An item can "bounce" back out of the trade slot right after being added;
   a single ITEM_UNLOCKED-triggered re-attempt within Gargul's own 0.5s
-  bounce window covers that.
+  bounce window covers that. After the bounce window the trade slot is
+  checked: a miss gets one more try, then fails, so it's never assumed placed.
+- Completing a trade dequeues entries only for items actually seen in the
+  player's side of the trade window (see onTradeComplete), never just for
+  the ones we tried to place.
 - Finalizing the trade (clicking "Trade") is never done here, on purpose -
   Gargul's own code documents that Blizzard blocks the equivalent action
   "for security reasons"; that step is always left to the human.
@@ -40,6 +44,7 @@ local BOUNCE_WINDOW = 0.6; -- slightly past Gargul's own 0.5s bounce window
 local AUTO_FILL_DELAY = 0.3;
 local MAX_TRADE_SLOTS = MAX_TRADABLE_ITEMS or 6; -- the 7th slot is "will not be traded"
 local ERR_TRADE_COMPLETE = ERR_TRADE_COMPLETE;
+local TRADE_CLOSED_REASON = "The trade window closed.";
 
 -- Classic has no native "trade completed" event; like Gargul
 -- (Classes/TradeWindow.lua:362-374), the only real signal is the stock
@@ -50,30 +55,78 @@ local ERR_TRADE_COMPLETE = ERR_TRADE_COMPLETE;
 -- placedEntries holds the Trade.Queue entries whose item was placed in the
 -- current trade window (by identity), so a completed trade removes exactly
 -- those entries - including two copies of the same item to the same player.
-local activeSession = { partner = nil, placedEntries = {} };
+--
+-- tradedItems is an itemID -> count snapshot of what's actually sitting in
+-- the player's side of the trade, refreshed on every TRADE_PLAYER_ITEM_CHANGED
+-- / TRADE_ACCEPT_UPDATE. Completion is reconciled against it, so an entry
+-- whose placement silently failed (empty slot) is never dequeued.
+local activeSession = { partner = nil, placedEntries = {}, tradedItems = {} };
+
+local function tradeSlotItemID(tradeSlot)
+    local link = GetTradePlayerItemLink(tradeSlot);
+    return link and Util.itemIDFromLink(link) or nil;
+end
+
+local function findTradeSlotWithItem(itemID)
+    for i = 1, MAX_TRADE_SLOTS do
+        if (tradeSlotItemID(i) == itemID) then return i; end
+    end
+    return nil;
+end
+
+local function firstEmptyTradeSlot()
+    for i = 1, MAX_TRADE_SLOTS do
+        if (not GetTradePlayerItemLink(i)) then return i; end
+    end
+    return nil;
+end
+
+local function snapshotTradedItems()
+    if (not (TradeFrame and TradeFrame:IsShown())) then return; end
+    local counts = {};
+    for i = 1, MAX_TRADE_SLOTS do
+        local itemID = tradeSlotItemID(i);
+        if (itemID) then counts[itemID] = (counts[itemID] or 0) + 1; end
+    end
+    activeSession.tradedItems = counts;
+end
+
+-- A bound item can only be traded while its loot trade timer is running;
+-- unbound items are always fine.
+local function isSlotTradeable(bag, slot, info)
+    if (not info.isBound) then return true; end
+    return FL.SessionItems and FL.SessionItems.IsBagSlotTradeable
+        and FL.SessionItems.IsBagSlotTradeable(bag, slot) or false;
+end
 
 -- Skips locked slots: an item already sitting in the trade window stays in
 -- its bag slot but locked, and "using" it again wouldn't add a second copy.
--- The second return says whether a locked copy was seen, for a clearer
--- failure reason. `claimed` (optional, keyed "bag:slot") skips slots an
--- in-flight batch fill has already picked but the client may not show as
--- locked yet.
+-- Also skips bound copies whose trade timer has run out (e.g. the leader's
+-- own copy) - the server rejects those, leaving the trade slot empty.
+-- On failure the second return is a reason string, for a clearer message.
+-- `claimed` (optional, keyed "bag:slot") skips slots an in-flight batch fill
+-- has already picked but the client may not show as locked yet.
 local function findItemInBags(itemID, claimed)
-    local sawLocked = false;
+    local sawLocked, sawUntradeable = false, false;
     for bag = 0, FL.Util.LastBagIndex() do
         local numSlots = C_Container.GetContainerNumSlots(bag) or 0;
         for slot = 1, numSlots do
             local info = C_Container.GetContainerItemInfo(bag, slot);
             if (info and info.itemID == itemID) then
-                if (not info.isLocked and not (claimed and claimed[bag .. ":" .. slot])) then
+                if (info.isLocked or (claimed and claimed[bag .. ":" .. slot])) then
+                    sawLocked = true;
+                elseif (not isSlotTradeable(bag, slot, info)) then
+                    sawUntradeable = true;
+                else
                     return bag, slot;
                 end
-                sawLocked = true;
             end
         end
     end
 
-    return nil, sawLocked;
+    if (sawLocked) then return nil, "That item is already in the trade window."; end
+    if (sawUntradeable) then return nil, "You don't have a tradeable copy of this item."; end
+    return nil, "You don't have this item in your bags.";
 end
 
 
@@ -270,7 +323,7 @@ function Trade.AttemptTrade(playerName, itemLink, onResult, placement)
     -- NOTE: `bag, slot = itemID and findItemInBags(itemID) or nil` would
     -- silently discard `slot` - a multi-return call used as an `and`/`or`
     -- operand gets truncated to its first return value in Lua.
-    local bag, slot, sawLocked;
+    local bag, slot, missingReason;
     local tradeSlot = placement and placement.tradeSlot;
     if (placement) then
         bag, slot = placement.bag, placement.slot;
@@ -279,12 +332,12 @@ function Trade.AttemptTrade(playerName, itemLink, onResult, placement)
         if (found) then
             bag, slot = found, second;
         else
-            sawLocked = second;
+            missingReason = second;
         end
     end
 
     if (not bag) then
-        onResult(false, sawLocked and "That item is already in the trade window." or "You don't have this item in your bags.");
+        onResult(false, missingReason or "You don't have this item in your bags.");
         return;
     end
 
@@ -330,15 +383,53 @@ function Trade.AttemptTrade(playerName, itemLink, onResult, placement)
         end
     end
 
+    -- Whether our item really made it into the trade window. With an explicit
+    -- slot, that slot must hold it; otherwise any slot holding it while our
+    -- bag slot is locked counts (an unlocked bag slot means it bounced).
+    local function isPlaced()
+        if (not (TradeFrame and TradeFrame:IsShown())) then return false; end
+        if (tradeSlot) then
+            return tradeSlotItemID(tradeSlot) == itemID;
+        end
+        local info = C_Container.GetContainerItemInfo(bag, slot);
+        return (info and info.isLocked and findTradeSlotWithItem(itemID)) and true or false;
+    end
+
     -- Shared by both the "trade window already open with this partner" path
     -- and the "just watched TRADE_SHOW fire for this partner" path: place the
-    -- item, wait out the bounce window, then resolve success. Recording the
+    -- item, wait out the bounce window, then check it actually landed. A miss
+    -- gets one more try (to the first empty slot if ours got taken); a second
+    -- miss is a failure, so the entry never counts as placed. Recording the
     -- placed queue entry in activeSession is AttemptTradeForQueueEntry's job.
     local function placeAndResolve()
         placeItem();
 
         C_Timer.After(BOUNCE_WINDOW, function()
-            finish(true);
+            if (finished) then return; end
+            if (isPlaced()) then finish(true); return; end
+            if (not (TradeFrame and TradeFrame:IsShown())) then
+                finish(false, TRADE_CLOSED_REASON);
+                return;
+            end
+
+            if (tradeSlot and GetTradePlayerItemLink(tradeSlot)) then
+                tradeSlot = firstEmptyTradeSlot();
+                if (not tradeSlot) then
+                    finish(false, "No free trade slot left.");
+                    return;
+                end
+            end
+            placeItem();
+
+            C_Timer.After(BOUNCE_WINDOW, function()
+                if (isPlaced()) then
+                    finish(true);
+                elseif (not (TradeFrame and TradeFrame:IsShown())) then
+                    finish(false, TRADE_CLOSED_REASON);
+                else
+                    finish(false, "Item didn't go into the trade window.");
+                end
+            end);
         end);
     end
 
@@ -396,7 +487,17 @@ function Trade.AttemptTradeForQueueEntry(entry, onResult, autoFill, placement)
     end
 
     Trade.AttemptTrade(entry.winner, entry.itemLink, function(success, reason)
-        if (not success) then
+        if (not success and reason == TRADE_CLOSED_REASON) then
+            -- Closed mid-placement: not a real failure, just back to queued.
+            -- (If it actually completed, onTradeComplete still dequeues it
+            -- from the trade-window snapshot.)
+            Trade.SetEntryState(entry, "queued");
+            if (FL.UI.TradeQueueWindow and FL.UI.TradeQueueWindow.Refresh) then
+                FL.UI.TradeQueueWindow.Refresh();
+            end
+            onResult(false, reason);
+            return;
+        elseif (not success) then
             Trade.SetEntryState(entry, "failed");
         elseif (TradeFrame and TradeFrame:IsShown()) then
             -- Placed, not yet traded: stays "busy" until onItemActuallyTraded
@@ -442,17 +543,50 @@ end
 -- actually fires for it. Kept separate from Trade.AttemptTrade's own per-call
 -- watch frame, which only cares about opening the window and placing an item.
 --
--- Removes at most ONE matching entry per completion event - a single trade
--- only ever completes once, but with multi-copy roll awards two queue
--- entries can now share the same winner+itemLink (e.g. the same player
--- awarded two copies), and removing every match here would wrongly drop both
--- on one real trade.
+-- Reconciled against activeSession.tradedItems (what was really in the
+-- trade window), never against placedEntries alone: a placement that
+-- silently failed left an empty slot, and that entry must stay queued. Each
+-- traded copy dequeues exactly one entry, so two queue entries sharing the
+-- same winner+item (multi-copy roll awards) aren't both dropped by one copy.
+-- Placed entries are matched first; any copies left over then match other
+-- queued entries for this partner, so an item the leader dragged in by hand
+-- (e.g. into a slot auto-fill missed) is dequeued too.
 local function onTradeComplete()
     local placed = activeSession.placedEntries;
+    local remaining = {};
+    for itemID, count in pairs(activeSession.tradedItems) do
+        remaining[itemID] = count;
+    end
     activeSession.placedEntries = {};
-    for _, entry in ipairs(placed) do
+    activeSession.tradedItems = {};
+
+    local function entryItemID(entry)
+        return entry.itemID or Util.itemIDFromLink(entry.itemLink);
+    end
+
+    local function take(entry)
+        local itemID = entryItemID(entry);
+        if (not itemID or (remaining[itemID] or 0) <= 0) then return; end
         if (Trade.QueueRemoveEntry(entry)) then
+            remaining[itemID] = remaining[itemID] - 1;
             onItemActuallyTraded(entry);
+        end
+    end
+
+    for _, entry in ipairs(placed) do
+        take(entry);
+    end
+
+    if (activeSession.partner and next(remaining)) then
+        -- Copy first: take() removes from Trade.Queue while we walk it.
+        local candidates = {};
+        for _, entry in ipairs(Trade.Queue) do
+            if (Util.namesMatch(entry.winner, activeSession.partner, true)) then
+                table.insert(candidates, entry);
+            end
+        end
+        for _, entry in ipairs(candidates) do
+            take(entry);
         end
     end
 end
@@ -462,6 +596,8 @@ end
 -- auto-filled again the next time that player opens a trade).
 -- activeSession.placedEntries itself is left alone - see the TRADE_CLOSED
 -- note in Trade.Init.
+-- "removed" rows (pulled out of this trade by hand) also go back to "queued":
+-- once the trade is over, plain "Queued" already says it's still pending.
 local function onTradeClosed()
     local changed = false;
     for _, entry in ipairs(activeSession.placedEntries) do
@@ -470,8 +606,90 @@ local function onTradeClosed()
             changed = true;
         end
     end
+    for _, entry in ipairs(Trade.Queue) do
+        if (Trade.GetEntryState(entry) == "removed") then
+            Trade.SetEntryState(entry, "queued");
+            changed = true;
+        end
+    end
     if (changed and FL.UI.TradeQueueWindow and FL.UI.TradeQueueWindow.Refresh) then
         FL.UI.TradeQueueWindow.Refresh();
+    end
+end
+
+-- Keeps the queue rows in step with the trade window while it's open, after
+-- each TRADE_PLAYER_ITEM_CHANGED snapshot:
+-- - A placed entry whose item was taken out of the window drops out of
+--   placedEntries and shows "removed" (still owed, still in the queue).
+-- - A copy that appears with no placed or in-flight entry behind it (dragged
+--   in by hand) claims a "removed"/"queued" entry for this partner, which
+--   goes back to "busy" and counts as placed again.
+-- Each copy in the window backs at most one entry, so two entries for the
+-- same item are told apart by count.
+local function reconcileWithTradeWindow()
+    local partner = activeSession.partner;
+    local remaining = {};
+    for itemID, count in pairs(activeSession.tradedItems) do
+        remaining[itemID] = count;
+    end
+
+    local function entryItemID(entry)
+        return entry.itemID or Util.itemIDFromLink(entry.itemLink);
+    end
+
+    local window = FL.UI.TradeQueueWindow;
+    local changed = false;
+
+    local stillPlaced, isPlacedEntry = {}, {};
+    for _, entry in ipairs(activeSession.placedEntries) do
+        local itemID = entryItemID(entry);
+        if (itemID and (remaining[itemID] or 0) > 0) then
+            remaining[itemID] = remaining[itemID] - 1;
+            table.insert(stillPlaced, entry);
+            isPlacedEntry[entry] = true;
+        elseif (isQueued(entry)) then
+            Trade.SetEntryState(entry, "removed");
+            changed = true;
+            if (window and window.NotifyRemovedFromTrade) then
+                window.NotifyRemovedFromTrade(entry);
+            end
+        end
+    end
+    activeSession.placedEntries = stillPlaced;
+
+    if (partner) then
+        -- In-flight attempts (busy, not yet placed) own their copy already.
+        for _, entry in ipairs(Trade.Queue) do
+            if (not isPlacedEntry[entry] and Trade.GetEntryState(entry) == "busy"
+                and Util.namesMatch(entry.winner, partner, true)) then
+                local itemID = entryItemID(entry);
+                if (itemID and (remaining[itemID] or 0) > 0) then
+                    remaining[itemID] = remaining[itemID] - 1;
+                end
+            end
+        end
+
+        -- Hand-added copies: prefer an entry that was just pulled out.
+        for _, wanted in ipairs({ "removed", "queued", "failed" }) do
+            for _, entry in ipairs(Trade.Queue) do
+                local itemID = entryItemID(entry);
+                if (itemID and (remaining[itemID] or 0) > 0
+                    and Trade.GetEntryState(entry) == wanted
+                    and Util.namesMatch(entry.winner, partner, true)) then
+                    remaining[itemID] = remaining[itemID] - 1;
+                    Trade.SetEntryState(entry, "busy");
+                    table.insert(activeSession.placedEntries, entry);
+                    changed = true;
+                    if (window and window.NotifyAttemptResult) then
+                        window.NotifyAttemptResult(entry, true);
+                    end
+                end
+            end
+        end
+    end
+
+    if (changed and window and window.Refresh) then
+        window.Refresh();
     end
 end
 
@@ -507,8 +725,21 @@ local function autoFillForPartner(partner)
             end
         end
 
-        local claimed = {};
+        -- A Retry that opened this trade places its item with
+        -- UseContainerItem ("next free slot"), which may not have shown up
+        -- yet. Leave the lowest open slot free for each such in-flight item
+        -- so the batch can't drop into it and swap the Retry's item out.
         local nextOpen = 1;
+        for _, entry in ipairs(pending) do
+            if (Trade.GetEntryState(entry) == "busy") then
+                local itemID = entry.itemID or Util.itemIDFromLink(entry.itemLink);
+                if (not (itemID and findTradeSlotWithItem(itemID))) then
+                    nextOpen = nextOpen + 1;
+                end
+            end
+        end
+
+        local claimed = {};
         for _, entry in ipairs(pending) do
             local tradeSlot = openSlots[nextOpen];
             if (not tradeSlot) then break; end
@@ -541,6 +772,8 @@ function Trade.Init()
     sessionFrame:RegisterEvent("TRADE_SHOW");
     sessionFrame:RegisterEvent("TRADE_CLOSED");
     sessionFrame:RegisterEvent("UI_INFO_MESSAGE");
+    sessionFrame:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED");
+    sessionFrame:RegisterEvent("TRADE_ACCEPT_UPDATE");
 
     -- NOTE: TRADE_CLOSED must never reset activeSession. Confirmed directly in
     -- Gargul's own Classes/TradeWindow.lua ("We don't want resetState to
@@ -561,7 +794,22 @@ function Trade.Init()
         if (event == "TRADE_SHOW") then
             activeSession.partner = Util.UnitName("NPC");
             activeSession.placedEntries = {};
+            activeSession.tradedItems = {};
+            activeSession.playerAccepted = false;
             autoFillForPartner(activeSession.partner);
+        elseif (event == "TRADE_ACCEPT_UPDATE") then
+            local playerAccepted = ...;
+            activeSession.playerAccepted = playerAccepted == 1 or playerAccepted == true;
+            snapshotTradedItems();
+        elseif (event == "TRADE_PLAYER_ITEM_CHANGED") then
+            -- Once we've accepted, our items can't change without the accept
+            -- being reset first (TRADE_ACCEPT_UPDATE re-snapshots then), so
+            -- a change seen here is the window emptying as the trade goes
+            -- through - keep the snapshot completion needs.
+            if (not activeSession.playerAccepted and TradeFrame and TradeFrame:IsShown()) then
+                snapshotTradedItems();
+                reconcileWithTradeWindow();
+            end
         elseif (event == "TRADE_CLOSED") then
             onTradeClosed();
         elseif (event == "UI_INFO_MESSAGE") then

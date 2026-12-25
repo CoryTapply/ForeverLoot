@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.12
+
+### Trade queue
+
+- Fixed auto-fill sometimes leaving a trade slot empty while the missed item was still removed from the trade queue when the trade went through. Now only items that were really in the trade window are removed. A missed item gets one more try, and if it still doesn't go in, its row shows as failed so you can retry it.
+- If you drag a queued item into the trade by hand, it's also removed from the queue when the trade goes through.
+- Taking an item back out of the trade window now marks its row "Removed" instead of leaving it on "Trading…", and the status line says it's still in the queue. Drag it back in and the row goes back to "Trading…". Once the trade closes, the row shows "Queued" again.
+- Auto-fill no longer picks a copy of the item that can't be traded anymore (for example, your own soulbound copy) when you also have a tradeable one.
+
 ## 1.0.11
 
 ### Trade queue
