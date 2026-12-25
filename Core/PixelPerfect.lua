@@ -257,17 +257,32 @@ end
 -- (screen-center + layout.x/y) through the window's scale, not just through
 -- its raw unscaled width/height - otherwise the window's rendered center
 -- silently drifts off layout.x/y.
+--
+-- A window whose height grows/shrinks while it's open (e.g. the Respond
+-- window's card stack) can opt into layout.anchor = "TOPLEFT" instead: x/y
+-- are then the top-left corner's offset from UIParent's TOPLEFT (the same
+-- numbers SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y) takes), so the
+-- saved position doesn't depend on how tall the window was when dragged.
+-- With x/y nil it opens centered on screen at its current size.
 function Pixel.ApplyLayout(frame, layout)
     local width = Pixel.SnapUp(layout.width, sizeUnit(frame));
     local height = Pixel.SnapUp(layout.height, sizeUnit(frame));
     local scale = frame:GetScale();
 
     local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight();
-    local centerX = screenWidth / 2 + (layout.x or 0);
-    local centerY = screenHeight / 2 + (layout.y or 0);
-
-    local left = Pixel.Snap(centerX - width * scale / 2);
-    local top = Pixel.Snap(centerY + height * scale / 2 - screenHeight);
+    local left, top;
+    if (layout.anchor == "TOPLEFT" and layout.x and layout.y) then
+        left = Pixel.Snap(layout.x);
+        top = Pixel.Snap(layout.y);
+    else
+        local centerX = screenWidth / 2 + (layout.x or 0);
+        local centerY = screenHeight / 2 + (layout.y or 0);
+        if (layout.anchor == "TOPLEFT") then
+            centerX, centerY = screenWidth / 2, screenHeight / 2;
+        end
+        left = Pixel.Snap(centerX - width * scale / 2);
+        top = Pixel.Snap(centerY + height * scale / 2 - screenHeight);
+    end
 
     frame:SetSize(width, height);
     frame:ClearAllPoints();
@@ -374,7 +389,11 @@ end
 -- window whose default isn't dead-center (e.g. the trade queue window's
 -- x=200).
 function Pixel.RegisterWindow(frame, layout, onRescale)
-    windows[frame] = { layout = layout, onRescale = onRescale, defaultX = layout.x or 0, defaultY = layout.y or 0 };
+    -- A TOPLEFT-anchored window keeps a nil default (= centered at its
+    -- current size, see ApplyLayout) rather than 0/0, the screen's corner.
+    local defaultX, defaultY = layout.x or 0, layout.y or 0;
+    if (layout.anchor == "TOPLEFT") then defaultX, defaultY = nil, nil; end
+    windows[frame] = { layout = layout, onRescale = onRescale, defaultX = defaultX, defaultY = defaultY };
     frame:SetScale(Pixel.GetWindowScale());
     Pixel.ApplyLayout(frame, layout);
     if (onRescale) then onRescale(); end
@@ -433,6 +452,13 @@ function Pixel.SnapPosition(frame, onSnapped)
     Pixel.CorrectDrift(frame);
 
     local entry = windows[frame];
+    if (entry and entry.layout.anchor == "TOPLEFT") then
+        entry.layout.x = x;
+        entry.layout.y = y;
+        if (onSnapped) then onSnapped(x, y); end
+        return;
+    end
+
     local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight();
     local width, height = frame:GetWidth(), frame:GetHeight();
     local centerX = x + width * scale / 2 - screenWidth / 2;

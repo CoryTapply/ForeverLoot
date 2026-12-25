@@ -108,6 +108,17 @@ local function layoutTextContent(slot, showDot)
     end
 end
 
+-- A second tooltip just for response-row buttons (and RespondWindow's Note
+-- button), so a button's own tooltip can show at the same time as the item
+-- tooltip RespondWindow's card keeps in GameTooltip while it's hovered.
+local buttonTooltip;
+function ResponseRow.GetButtonTooltip()
+    if (not buttonTooltip) then
+        buttonTooltip = CreateFrame("GameTooltip", "ForeverLootResponseButtonTooltip", UIParent, "GameTooltipTemplate");
+    end
+    return buttonTooltip;
+end
+
 local function buildSlot(row, opts)
     local slot = CreateFrame("Button", nil, row, "BackdropTemplate");
     slot:SetHeight(Sizes.buttonHeight);
@@ -141,14 +152,13 @@ local function buildSlot(row, opts)
                 self.isHovered = isHovered;
                 self:SetBackdropBorderColor(unpack(isHovered and self.hoverColor or self.baseBorder));
             end
-            if (self.tooltipText) then
-                if (isHovered) then
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-                    GameTooltip:AddLine(self.tooltipText);
-                    GameTooltip:Show();
-                elseif (GameTooltip:GetOwner() == self) then
-                    GameTooltip:Hide();
-                end
+            local tooltip = ResponseRow.GetButtonTooltip();
+            if (isHovered and self.tooltipText) then
+                tooltip:SetOwner(self, "ANCHOR_TOP");
+                tooltip:AddLine(self.tooltipText);
+                tooltip:Show();
+            elseif (tooltip:GetOwner() == self) then
+                tooltip:Hide();
             end
         end);
         slot:SetScript("OnClick", function(self)

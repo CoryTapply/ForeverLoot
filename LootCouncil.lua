@@ -1297,6 +1297,51 @@ LootCouncil.CommActions.vote = applyVote;
 --------------------------------------------------------------------------
 
 --- Rebuilds HistoryIndex/HistoryItemIndex from scratch off LootCouncil.History
+--- Fills a history row's missing winner/responder classes from the guild
+--- roster (Sync/Permissions.lua's ClassOf). Rows synced before the codec
+--- could map DRUID, or from a peer that didn't know a class, arrive with
+--- none. Saving the class here keeps the name colored after that player
+--- leaves the guild. Only fills nils, never overwrites. Safe for sync: the
+--- digest hashes a row's id, not its fields. Returns true if it changed
+--- anything.
+function LootCouncil.FillMissingClasses(row)
+    if (type(row) ~= "table") then return false; end
+    local ClassOf = FL.Sync.Permissions.ClassOf;
+    local changed = false;
+    if (row.awardedTo and not row.awardedToClass) then
+        local class = ClassOf(row.awardedTo);
+        if (class) then row.awardedToClass = class; changed = true; end
+    end
+    if (type(row.responses) == "table") then
+        for name, data in pairs(row.responses) do
+            if (type(data) == "table" and not data.class) then
+                local class = ClassOf(name);
+                if (class) then data.class = class; changed = true; end
+            end
+        end
+    end
+    return changed;
+end
+
+--- Runs FillMissingClasses over the active guild's history. Called from
+--- Sync/Permissions.lua each time the guild roster refreshes. Returns how
+--- many rows changed and repaints the History window if any did.
+function LootCouncil.BackfillHistoryClasses()
+    local history = LootCouncil.History;
+    if (not history) then return 0; end
+    local changed = 0;
+    for _, row in ipairs(history) do
+        if (LootCouncil.FillMissingClasses(row)) then changed = changed + 1; end
+    end
+    if (changed > 0) then
+        FL.Sync.Debug.Log("STORE", 1, "backfilled class on %d history rows from the guild roster", changed);
+        if (FL.UI.LootHistoryWindow and FL.UI.LootHistoryWindow.Refresh) then
+            FL.UI.LootHistoryWindow.Refresh();
+        end
+    end
+    return changed;
+end
+
 --- (an O(n) pass, but only ever run once per login/reload from Init - see
 --- there). Also the correct thing to call after any bulk mutation of
 --- LootCouncil.History that doesn't go through AddHistoryEntry/
@@ -2082,6 +2127,23 @@ LootCouncil.CommActions.sessionEndEarly = applySessionEndEarly;
 -- Snapshot import (sync domain 2, Data/CouncilSessionDomain.lua)
 --------------------------------------------------------------------------
 
+--- Our candidate entry from `previous` for item `i`, copied, when the synced
+--- copy of that same item (`src`) lacks it and the item is still open in an
+--- active session. nil otherwise. The leader's own client never carries
+--- anything over - its copy is the authority being synced from.
+local function carriedOwnAnswer(previous, isNewSession, plain, src, i, myName)
+    if (isNewSession or plain.status ~= "active" or plain.initiatorIsMe) then return nil; end
+    if (src.awardedTo or src.removedEarly) then return nil; end
+    if (type(src.candidates) ~= "table" or src.candidates[myName]) then return nil; end
+    local old = previous.items and previous.items[i];
+    if (not old or old.itemLink ~= src.itemLink or old.removedEarly) then return nil; end
+    local mine = old.candidates and old.candidates[myName];
+    if (not mine) then return nil; end
+    local copy = {};
+    for k, v in pairs(mine) do copy[k] = v; end
+    return copy;
+end
+
 --- Replaces CurrentSession wholesale with a session caught up from another
 --- raid member's snapshot (a late join, reload or disconnect). `plain` is
 --- the decoded snapshot - id, initiatorFqn, initiatorIsMe, startedAtServer,
@@ -2099,6 +2161,8 @@ function LootCouncil.ReplaceSession(plain, councilNames)
     local previous = LootCouncil.CurrentSession;
     local isNewSession = not previous or previous.id ~= plain.id
         or not Util.iEquals(previous.initiatorFqn, plain.initiatorFqn);
+    local myName = Util.stripRealm(Util.UnitName("player"));
+    local resend = {}; -- items whose own answer was carried over (see below)
 
     local items = {};
     for i, src in ipairs(plain.items) do
@@ -2123,6 +2187,26 @@ function LootCouncil.ReplaceSession(plain, councilNames)
         for _, name in ipairs(names) do
             nextArrivalIndex = nextArrivalIndex + 1;
             item.candidates[name].arrivalIndex = nextArrivalIndex;
+        end
+
+        -- Our own answer missing from a copy of the session we already hold
+        -- (still open: not awarded, not removed by End Early) means it hadn't
+        -- reached the sender when they built the copy - typically the
+        -- leader's push a few seconds after start, while everyone is still
+        -- answering. Keep it rather than flipping the item back to
+        -- unanswered, and send it again below in case it was really lost.
+        local mine = carriedOwnAnswer(previous, isNewSession, plain, src, i, myName);
+        if (mine) then
+            local preVote = item.preVotes and item.preVotes[myName];
+            if (preVote) then
+                mine.approvals = preVote.approvals or mine.approvals;
+                mine.voteOrder = preVote.voteOrder or mine.voteOrder;
+                item.preVotes[myName] = nil;
+            end
+            nextArrivalIndex = nextArrivalIndex + 1;
+            mine.arrivalIndex = nextArrivalIndex;
+            item.candidates[myName] = mine;
+            table.insert(resend, item);
         end
         items[i] = item;
     end
@@ -2150,6 +2234,15 @@ function LootCouncil.ReplaceSession(plain, councilNames)
     local db = FL.DB.lootCouncil;
     if (plain.initiatorIsMe and plain.id > (db.nextSessionId or 0)) then
         db.nextSessionId = plain.id;
+    end
+
+    -- Re-send each answer kept above. Usually the leader already has it (it
+    -- was only in flight), and a repeat is harmless - applyResponse keeps
+    -- respondedAt and votes. If it really was lost, this delivers it.
+    local Session = LootCouncil.CurrentSession;
+    for _, item in ipairs(resend) do
+        lcLog(1, "kept my answer for %s · missing from the synced copy, sending it again", itemLabel(Session, item.session));
+        sendLocalResponse(Session, item, { myName = myName, previous = nil, preVote = nil }, "BULK");
     end
 
     fireCouncilChanged();

@@ -109,6 +109,18 @@ local function classColorRGB(classFile)
     return Colors.text[1], Colors.text[2], Colors.text[3];
 end
 
+-- Class to color `name` with: the row's stored class, else the player-list
+-- bucket's (which already falls back to the guild roster), else the guild
+-- roster. Rows synced before the codec could map DRUID carry no class.
+-- Display only - never written back, since a nil awardedToClass also means
+-- "awarded without responding" (see the expanded row's extraLine).
+local function displayClass(name, storedClass)
+    if (storedClass) then return storedClass; end
+    if (not name) then return nil; end
+    local bucket = indexByPlayer[name];
+    return (bucket and bucket.class) or FL.Sync.Permissions.ClassOf(name);
+end
+
 local function setTextEllipsized(fontString, text, maxWidth)
     text = text or "";
     fontString:SetText(text);
@@ -1091,7 +1103,7 @@ local function paintCandidateRow(row, cand, isWinner)
     row.nameText:ClearAllPoints();
     row.nameText:SetPoint("LEFT", row, "LEFT", nameX, 0);
     row.nameText:SetWidth(Sizes.expanded.colCandidate - nameX);
-    row.nameText:SetTextColor(classColorRGB(cand.class));
+    row.nameText:SetTextColor(classColorRGB(displayClass(cand.name, cand.class)));
     setTextEllipsized(row.nameText, cand.name, Sizes.expanded.colCandidate - nameX);
 
     row.pill:ClearAllPoints();
@@ -1202,7 +1214,9 @@ local function layoutExpandedBlock(row, entry)
         expandedBlock.candidateList:SetHeight(listHeight);
         contentHeight = Sizes.expanded.topPad + Sizes.expanded.headerRowHeight + listHeight;
 
-        if (entry.awardedToClass == nil) then
+        -- Not keyed on awardedToClass: that's nil for any winner whose class
+        -- didn't sync, responder or not, and gets backfilled from the roster.
+        if (not (entry.responses and entry.responses[entry.awardedTo])) then
             expandedBlock.extraLine:Show();
             expandedBlock.extraLine:ClearAllPoints();
             expandedBlock.extraLine:SetPoint("TOPLEFT", expandedBlock.candidateList, "BOTTOMLEFT", 0, -(Sizes.expanded.rowGap + 3));
@@ -1488,7 +1502,7 @@ local function measureAndPaintResultRow(row, entry)
         row.manualTag:Hide();
     end
 
-    local r, g, b = classColorRGB(entry.awardedToClass);
+    local r, g, b = classColorRGB(displayClass(entry.awardedTo, entry.awardedToClass));
     row.winnerName:SetTextColor(r, g, b);
     row.winnerName:SetText(entry.awardedTo or "?");
 
@@ -1966,7 +1980,7 @@ function pinEntry(entry)
     dialog.summaryItemName:SetTextColor(qr, qg, qb);
     dialog.summaryItemName:SetText("[" .. (itemName or "?") .. "]");
 
-    local r, g, b = classColorRGB(entry.awardedToClass);
+    local r, g, b = classColorRGB(displayClass(entry.awardedTo, entry.awardedToClass));
     dialog.summaryToLine:SetTextColor(unpack(Colors.description));
     dialog.summaryToLine:SetText(("to |cff%02x%02x%02x%s|r \194\183 %s"):format(
         math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), entry.awardedTo or "?",
@@ -2610,7 +2624,7 @@ local function confirmAddEntry()
 
     local itemName = entry.itemLink and Util.GetItemInfo(entry.itemLink) or "Item";
     local coloredItemName = Util.qualityColoredItemName("[" .. itemName .. "]", Util.GetItemQuality(entry.itemLink or entry.itemID));
-    local coloredName = Util.classColoredName(name, entry.awardedToClass);
+    local coloredName = Util.classColoredName(name, displayClass(name, entry.awardedToClass));
     confirmationLine:SetText(("Added %s to %s."):format(coloredItemName, coloredName));
     confirmationLine:Show();
     C_Timer.After(Sizes.filterBar.confirmDuration, function()

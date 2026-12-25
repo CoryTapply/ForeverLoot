@@ -46,11 +46,14 @@ local NOTE_BUBBLE_ARROW_TEXTURE = "Interface\\AddOns\\ForeverLoot\\Media\\Icons\
 local cardWidth = Sizes.cardWidth;
 
 -- Key this window's saved position is stored under (see
--- Settings.GetWindowPosition/SetWindowPosition). Deliberately not migrated
--- from the old window's "lootCouncilResponseWindow" key - that window was a
--- single boxed panel, this one's a floating card stack, so a carried-over
--- x/y would land oddly.
-local POSITION_KEY = "respondWindow";
+-- Settings.GetWindowPosition/SetWindowPosition). Unlike most windows, the
+-- saved x/y is the TOPLEFT corner (layout.anchor = "TOPLEFT", see
+-- Pixel.ApplyLayout), not the center: the card stack grows/shrinks downward
+-- from the header, so a center saved at one height reopened the window
+-- shifted at another. Deliberately not migrated from the older
+-- center-relative "respondWindow" (or "lootCouncilResponseWindow") keys -
+-- read as a top-left corner those would land in the wrong place.
+local POSITION_KEY = "respondWindowTopLeft";
 
 -- Every item card has the same fixed height, derived from the same Sizes
 -- this file paints every card with (icon/name/type row, response button row
@@ -427,13 +430,16 @@ local function createNoteButton(card)
             self.isHovered = isHovered;
             if (card.entry) then paintNoteButton(self, card); end
         end
+        -- Own tooltip frame, not GameTooltip - the card keeps the item
+        -- tooltip in GameTooltip while the Note button is hovered.
+        local tooltip = ResponseRow.GetButtonTooltip();
         if (isHovered and card.entry) then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+            tooltip:SetOwner(self, "ANCHOR_TOP");
             local text = noteDrafts[card.entry.session] or "";
-            GameTooltip:AddLine(text == "" and "Add a note" or ("Note: " .. text), 1, 1, 1, true);
-            GameTooltip:Show();
-        elseif (GameTooltip:GetOwner() == self) then
-            GameTooltip:Hide();
+            tooltip:AddLine(text == "" and "Add a note" or ("Note: " .. text), 1, 1, 1, true);
+            tooltip:Show();
+        elseif (tooltip:GetOwner() == self) then
+            tooltip:Hide();
         end
     end);
 
@@ -502,6 +508,8 @@ end
 -- Item card construction/pooling
 --------------------------------------------------------------------------
 
+local CARD_TOOLTIP_GAP = 4;
+
 local function createCard(parent)
     local card = CreateCard(parent, cardWidth);
     card:SetHeight(CARD_HEIGHT);
@@ -546,16 +554,35 @@ local function createCard(parent)
     card.sentLabel:SetText("Sent");
     card.sentLabel:SetPoint("TOPRIGHT", card, "TOPRIGHT", -Sizes.cardPadding, -Sizes.cardPadding);
 
-    -- Tooltip - only over the icon itself, not the whole card. A card
-    -- scrolled out of view still occupies its rect for a bare IsMouseOver
-    -- check, so this polls Util.IsMouseOverVisible the same way
-    -- StartSessionWindow's rows do.
+    -- Item tooltip - over the icon it anchors to the icon, as before;
+    -- anywhere else on the card, buttons included, it sits beside the card.
+    -- The buttons' own tooltips use ResponseRow's separate button tooltip,
+    -- so both show at once. A card scrolled out of view still occupies its
+    -- rect for a bare IsMouseOver check, so this polls
+    -- Util.IsMouseOverVisible the same way StartSessionWindow's rows do.
     card:SetScript("OnUpdate", function(self, elapsed)
+        local owner = GameTooltip:GetOwner();
         if (self.entry and Util.IsMouseOverVisible(self.icon, scrollFrame)) then
             GameTooltip:SetOwner(self.icon, "ANCHOR_RIGHT");
             GameTooltip:SetHyperlink(self.entry.itemLink);
             GameTooltip:Show();
-        elseif (GameTooltip:GetOwner() == self.icon) then
+        elseif (self.entry and Util.IsMouseOverVisible(self, scrollFrame)) then
+            GameTooltip:SetOwner(self, "ANCHOR_NONE");
+            GameTooltip:SetHyperlink(self.entry.itemLink);
+            GameTooltip:Show();
+            -- Right of the card, unless that would run off the screen's
+            -- right edge - then left of it. Compared in screen pixels, since
+            -- the card and the tooltip can have different effective scales.
+            local cardRight = self:GetRight() * self:GetEffectiveScale();
+            local tooltipWidth = (GameTooltip:GetWidth() + CARD_TOOLTIP_GAP) * GameTooltip:GetEffectiveScale();
+            local screenRight = UIParent:GetRight() * UIParent:GetEffectiveScale();
+            GameTooltip:ClearAllPoints();
+            if (cardRight + tooltipWidth > screenRight) then
+                GameTooltip:SetPoint("TOPRIGHT", self, "TOPLEFT", -CARD_TOOLTIP_GAP, 0);
+            else
+                GameTooltip:SetPoint("TOPLEFT", self, "TOPRIGHT", CARD_TOOLTIP_GAP, 0);
+            end
+        elseif (owner == self or owner == self.icon) then
             GameTooltip:Hide();
         end
     end);
@@ -994,7 +1021,8 @@ local function ensureFrame()
 
     Pixel.RegisterWindow(frame, {
         width = cardWidth, height = Sizes.headerHeight,
-        x = savedPosition and savedPosition.x or 0, y = savedPosition and savedPosition.y or 0,
+        anchor = "TOPLEFT",
+        x = savedPosition and savedPosition.x, y = savedPosition and savedPosition.y,
     }, nil);
 
     createHeader();

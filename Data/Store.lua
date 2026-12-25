@@ -111,6 +111,10 @@ local function applyRow(entry, source)
         end
     end
 
+    -- Rows from older-version peers can lack a class (DRUID wasn't mapped);
+    -- save the roster's so the name stays colored later.
+    FL.LootCouncil.FillMissingClasses(row);
+
     FL.LootCouncil.AddHistoryEntry(row);
     FL.Sync.Digest.Add("R", id, row.awardedAt);
     entry.replacedRow = replacedRow; -- the history UI drops this one from its own indexes

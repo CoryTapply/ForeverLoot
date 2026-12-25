@@ -67,6 +67,12 @@ local function refreshRoster()
         end
     end
     refreshOfficerRanks();
+
+    -- Save roster classes into history rows that lack one, while the player
+    -- is still in the guild to look up.
+    if (FL.LootCouncil and FL.LootCouncil.BackfillHistoryClasses) then
+        FL.LootCouncil.BackfillHistoryClasses();
+    end
 end
 
 function Permissions.RankOf(name)

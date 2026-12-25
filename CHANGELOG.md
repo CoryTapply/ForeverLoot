@@ -2,6 +2,18 @@
 
 ## 1.0.12
 
+### Loot history
+
+- Fixed druid names still showing white in the loot history list, the expanded candidate list and the pin dialog for older history.
+- Older history that's missing a player's class now gets it saved from your guild roster, so the name keeps its class color even after that player leaves the guild.
+- Fixed some winners who did respond showing "was awarded this item without responding" in the loot history.
+
+### Loot council
+
+- Hover anywhere on an item in the loot council response window, not just its icon, to see the item's tooltip. It appears to the right of the item, or to the left when the window is near the right edge of your screen. It also shows while you hover the response and Note buttons, and their own tooltips now appear above the button.
+- Fixed items you had already answered in the loot council response window sometimes jumping back to unanswered a few seconds after the session started.
+- The loot council response window now reopens exactly where you left it. Before, it could open lower down (or shifted sideways) if you had moved it while it was showing several items. You'll need to move it to your preferred spot once after updating.
+
 ### Trade queue
 
 - Fixed auto-fill sometimes leaving a trade slot empty while the missed item was still removed from the trade queue when the trade went through. Now only items that were really in the trade window are removed. A missed item gets one more try, and if it still doesn't go in, its row shows as failed so you can retry it.
