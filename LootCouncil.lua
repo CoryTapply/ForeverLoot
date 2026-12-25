@@ -1296,7 +1296,6 @@ LootCouncil.CommActions.vote = applyVote;
 -- Award + history (Phase 6)
 --------------------------------------------------------------------------
 
---- Rebuilds HistoryIndex/HistoryItemIndex from scratch off LootCouncil.History
 --- Fills a history row's missing winner/responder classes from the guild
 --- roster (Sync/Permissions.lua's ClassOf). Rows synced before the codec
 --- could map DRUID, or from a peer that didn't know a class, arrive with
@@ -1342,6 +1341,7 @@ function LootCouncil.BackfillHistoryClasses()
     return changed;
 end
 
+--- Rebuilds HistoryIndex/HistoryItemIndex from scratch off LootCouncil.History
 --- (an O(n) pass, but only ever run once per login/reload from Init - see
 --- there). Also the correct thing to call after any bulk mutation of
 --- LootCouncil.History that doesn't go through AddHistoryEntry/
